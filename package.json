@@ -1,6 +1,6 @@
 {
   "name": "radiotedu-tui",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "description": "The official terminal radio, 32-band audio visualizer, Gold listening & campus Study client for RadioTEDU",
   "author": "RadioTEDU <https://radiotedu.com>",
   "type": "commonjs",
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/tui.js && node --check src/layout.js && node --check src/listening.js && node --check src/api.js && node --check src/stations.js && node --check src/store.js && node --check src/player.js && node --check src/gold.js && node --check src/pkce.js && node --check src/metadata.js && node --check lib/index.js && node --check lib/diagnostics.js && node --check lib/dsp.js && node --check lib/media-controls.js && node --check lib/mpris.js && node --check lib/smtc.js && node --check lib/wrapped.js && node --check bin/index.js",
+    "check": "node --check src/index.js && node --check src/tui.js && node --check src/layout.js && node --check src/listening.js && node --check src/api.js && node --check src/stations.js && node --check src/store.js && node --check src/player.js && node --check src/gold.js && node --check src/pkce.js && node --check src/typed-input.js && node --check src/metadata.js && node --check lib/index.js && node --check lib/diagnostics.js && node --check lib/dsp.js && node --check lib/media-controls.js && node --check lib/mpris.js && node --check lib/smtc.js && node --check lib/wrapped.js && node --check bin/index.js",
     "prepublishOnly": "npm test && npm run check"
   },
   "files": [

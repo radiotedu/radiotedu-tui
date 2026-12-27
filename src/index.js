@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const {execFile} = require('node:child_process');
 const {STATIONS, getStation, streamUrl, codecFor, listStations} = require('./stations');
 const {loadAuth, saveStudy, loadStudy, clearStudy} = require('./store');
-const {login, me, gamificationHome, logout, startErpLogin, validateAuthorizationUrl, exchangeErpCode, verifyPairCode, initDeviceAuth, pollDeviceAuth, startStudySession, heartbeatStudySession, finishStudySession} = require('./api');
+const {login, me, gamificationHome, logout, startErpLogin, validateAuthorizationUrl, exchangeErpCode, initDeviceAuth, pollDeviceAuth, startStudySession, heartbeatStudySession, finishStudySession} = require('./api');
 const {beginPendingErpLoginPkce, getPendingErpLoginPkce, clearPendingErpLoginPkce} = require('./pkce');
 const {readIcecastMetadata, isLive} = require('./metadata');
 
@@ -29,6 +29,7 @@ function extractErpCode(callbackOrCode) {
 const {Player, downloadPortablePlayer} = require('./player');
 const {ListeningGold} = require('./gold');
 const {runTui} = require('./tui');
+const {cleanEmail, isEmail, friendlyError} = require('./typed-input');
 const {version} = require('../package.json');
 
 function prompt(question) {
@@ -42,12 +43,18 @@ function secretPrompt(question) {
     const wasRaw = stdin.isRaw;
     stdin.setRawMode?.(true); stdin.resume();
     let value = '';
+    const finish = result => { stdin.setRawMode?.(wasRaw || false); stdin.removeListener('data', onData); stdin.pause(); process.stdout.write('\n'); resolve(result); };
     const onData = chunk => {
-      const key = chunk.toString();
-      if (key === '\r' || key === '\n') { stdin.setRawMode?.(wasRaw || false); stdin.removeListener('data', onData); process.stdout.write('\n'); resolve(value); }
-      else if (key === '\u0003') { stdin.setRawMode?.(wasRaw || false); stdin.removeListener('data', onData); process.stdout.write('\n'); resolve(''); }
-      else if (key === '\u007f' || key === '\b') value = value.slice(0, -1);
-      else if (!key.startsWith('\x1b')) { value += key; process.stdout.write('*'); }
+      const text = chunk.toString('utf8').replace(/\x1b\[20[01]~/g, '');
+      if (text.startsWith('\x1b')) return;
+      // A pasted password arrives as one chunk, often with its line ending.
+      for (const char of text) {
+        if (char === '\r' || char === '\n') return finish(value);
+        if (char === '\u0003') return finish('');
+        if (char === '\u007f' || char === '\b') {
+          if (value) { value = Array.from(value).slice(0, -1).join(''); process.stdout.write('\b \b'); }
+        } else if (char >= ' ') { value += char; process.stdout.write('*'); }
+      }
     };
     stdin.on('data', onData);
   });
@@ -83,23 +90,41 @@ function openExternal(url) {
   });
 }
 
-async function commandLogin(args) {
-  const codeArg = args.find(arg => arg.startsWith('--code='));
-  const codeIdx = args.indexOf('--code');
-  const directCode = codeArg ? codeArg.split('=')[1] : (codeIdx !== -1 && args[codeIdx + 1] ? args[codeIdx + 1] : null);
-  if (directCode) {
-    const user = await verifyPairCode(directCode);
-    console.log(`Signed in as ${user.display_name || user.email || 'RadioTEDU user'} via device pairing.`);
-    return user;
+async function deviceLogin() {
+  const initData = await initDeviceAuth();
+  const deadline = Date.now() + initData.expiresIn * 1000;
+  console.log(`\n! Onay kodun: \x1b[1;32m${initData.userCode}\x1b[0m`);
+  console.log(`! Onay sayfası tarayıcında açılıyor: \x1b[36m${initData.verificationUrl}\x1b[0m`);
+  console.log('Sayfa açılmazsa radiotedu.com/device adresine girip kodu yaz.\n');
+  openExternal(initData.verificationUrl);
+  process.stdout.write('⏳ Tarayıcıda onay bekleniyor (iptal için Ctrl+C)...');
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, (initData.interval || 2) * 1000));
+    let poll;
+    try {
+      poll = await pollDeviceAuth(initData.deviceToken);
+    } catch (error) {
+      // Short network drops must not lose a login the listener is approving right now.
+      if (error.status === 400 || error.status === 404) throw error;
+      continue;
+    }
+    if (poll?.status === 'approved') {
+      console.log(`\n✅ Giriş yapıldı: ${poll.user?.display_name || poll.user?.email || 'RadioTEDU kullanıcısı'}`);
+      return poll.user;
+    }
+    if (poll?.status === 'denied') throw new Error('Giriş isteği tarayıcıda reddedildi.');
+    if (poll?.status === 'claimed') throw new Error('Bu kod kullanılmış. Yeni kod için komutu tekrar çalıştır.');
+    if (poll?.status === 'expired') break;
+    process.stdout.write('.');
   }
+  throw new Error('Onay süresi doldu. Yeni kod için komutu tekrar çalıştır.');
+}
 
-  if (args.includes('--pair') || args.includes('--device')) {
-    console.log('Opening https://radiotedu.com/erp/device in browser…');
-    openExternal('https://radiotedu.com/erp/device');
-    const inputCode = await prompt('Enter 8-character pairing code (e.g. AAAA-BBBB): ');
-    const user = await verifyPairCode(inputCode);
-    console.log(`Signed in as ${user.display_name || user.email || 'RadioTEDU user'} via device pairing.`);
-    return user;
+async function commandLogin(args) {
+  // The old "type the site's 8-character code here" pairing was closed on the server; the code now goes the other way.
+  if (args.some(arg => /^--(code|pair|device)(=|$)/.test(arg))) {
+    console.log('Kodla giriş değişti: kod artık burada üretiliyor, sen tarayıcıda onaylıyorsun.');
+    return deviceLogin();
   }
 
   if (args.includes('--tedu')) {
@@ -136,50 +161,23 @@ async function commandLogin(args) {
       throw err;
     }
   }
-  if (args.includes('--web') || args.includes('--flow') || (!args.length && !args.includes('--pair') && !args.includes('--tedu') && !args.includes('--creds'))) {
+  if (args.includes('--web') || args.includes('--flow') || !args.length) {
     process.stdout.write('\n=== RadioTEDU Sign In ===\n');
     process.stdout.write('[1] 🌐 Web ile Hızlı Oturum Aç (Otomatik Onay) [Önerilen]\n');
     process.stdout.write('[2] 📧 RadioTEDU Hesabı (E-Posta & Şifre)\n');
-    process.stdout.write('[3] 🏛️ TEDÜ / ERP Manuel Kod (radiotedu.com/erp/device)\n');
-    process.stdout.write('[4] 🏛️ TEDÜ / ERP SSO (Browser Login)\n');
-    const choice = await prompt('Seçiminiz [1/2/3/4] (varsayılan 1): ');
+    process.stdout.write('[3] 🏛️ TEDÜ / ERP hesabı\n');
+    const choice = await prompt('Seçimin [1/2/3] (varsayılan 1): ');
 
     if (!choice || choice === '1') {
-      const initData = await initDeviceAuth();
-      console.log(`\n! Oturum Onay Kodu: \x1b[1;32m${initData.userCode}\x1b[0m`);
-      console.log(`! Onay sayfası tarayıcınızda açılıyor: \x1b[36m${initData.verificationUrl}\x1b[0m`);
-      console.log('Tarayıcınızda "Onayla" butonuna bastığınızda terminal otomatik bağlanacaktır...\n');
-      openExternal(initData.verificationUrl);
-
-      process.stdout.write('⏳ Tarayıcıda onay bekleniyor (iptal için Ctrl+C)...');
-      while (true) {
-        await new Promise(r => setTimeout(r, (initData.interval || 2) * 1000));
-        const poll = await pollDeviceAuth(initData.deviceToken);
-        if (poll.status === 'approved') {
-          const name = poll.user?.display_name || poll.user?.email || 'RadioTEDU Kullanıcısı';
-          console.log(`\n✅ Başarıyla giriş yapıldı: ${name}!`);
-          return poll.user;
-        }
-        if (poll.status === 'denied') {
-          console.log('\n❌ Oturum isteği tarayıcıda reddedildi.');
-          return null;
-        }
-        if (poll.status === 'expired') {
-          console.log('\n❌ Oturum onay süresi doldu.');
-          return null;
-        }
-        process.stdout.write('.');
-      }
+      return deviceLogin();
     }
-    if (choice === '3') {
-      return commandLogin(['--pair']);
-    }
-    if (choice === '4') {
-      return commandLogin(['--tedu']);
-    }
+    if (choice === '3') return commandLogin(['--tedu']);
+    if (choice !== '2') throw new Error('Geçersiz seçim. 1, 2 ya da 3 yaz.');
   }
-  const email = await prompt('Email: ');
-  const password = await secretPrompt('Password: ');
+  const email = cleanEmail(await prompt('E-posta: '));
+  if (!isEmail(email)) throw new Error('E-posta adresini tam yaz (örn. ad.soyad@tedu.edu.tr).');
+  const password = await secretPrompt('Şifre: ');
+  if (!password) throw new Error('Giriş iptal edildi: şifre yazılmadı.');
   const user = await login(email, password);
   console.log(`Signed in as ${user?.display_name || user?.email || 'RadioTEDU user'}.`);
   return user;
@@ -187,7 +185,7 @@ async function commandLogin(args) {
 
 async function accountSummary() {
   if (!loadAuth()?.access_token) return {label: 'Guest', gold: null};
-  const [user, home] = await Promise.all([me(), gamificationHome()]);
+  const [user, home] = await Promise.all([me(), gamificationHome().catch(() => null)]);
   return {label: user?.display_name || user?.email || 'RadioTEDU user', gold: Number(home?.points?.spendable_points ?? 0)};
 }
 
@@ -411,13 +409,6 @@ async function runInteractive() {
       await login(email, password);
       return accountSummary();
     },
-    onLoginPairStart: async () => {
-      await openExternal('https://radiotedu.com/erp/device');
-    },
-    onLoginPairCode: async (code) => {
-      await verifyPairCode(code);
-      return accountSummary();
-    },
     onLoginDeviceStart: async () => {
       const initData = await initDeviceAuth();
       try {
@@ -506,8 +497,8 @@ async function main() {
   if (command === 'play') return commandPlay(rest);
   if (command === 'study') return commandStudy(rest);
   if (command === 'setup-audio' || command === 'audio') return commandSetupAudio();
-  if (command === 'help') return console.log('radiotedu [stations|play|login [--code=AAAA-BBBB|--pair|--tedu]|logout|account|gold|study|setup-audio]');
+  if (command === 'help') return console.log('radiotedu [stations|play|login [--web|--creds|--tedu]|logout|account|gold|study|setup-audio]');
   throw new Error(`Unknown command: ${command}`);
 }
 
-main().catch(error => { console.error(`RadioTEDU: ${error.message}`); process.exitCode = 1; });
+main().catch(error => { console.error(`RadioTEDU: ${friendlyError(error)}`); process.exitCode = 1; });

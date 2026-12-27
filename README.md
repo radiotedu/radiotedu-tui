@@ -6,7 +6,7 @@
 
 **The Spotify-TUI inspired terminal client, 32-band real-time audio spectrum visualizer, Focus Pomodoro lounge, server-verified Gold rewards, and campus Study companion for RadioTEDU.**
 
-[![Version](https://img.shields.io/badge/version-v1.4.4-brightgreen.svg?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/version-v1.4.5-brightgreen.svg?style=flat-square)](package.json)
 [![CI](https://github.com/radiotedu/radiotedu-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/radiotedu/radiotedu-tui/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/tests-29_passed_1_skipped-success.svg?style=flat-square)](test/)
 [![Organization](https://img.shields.io/badge/organization-RadioTEDU-red.svg?style=flat-square)](https://radiotedu.com)
@@ -84,7 +84,7 @@
 ## 🎨 Interface Layout
 
 ```text
-╭─ 📻 RADIOTEDU // LIVE DASHBOARD v1.4.4 ────────────────────────────────────────── [👤 RadioTEDU Member  ◆ 420 Gold] ─╮
+╭─ 📻 RADIOTEDU // LIVE DASHBOARD v1.4.5 ────────────────────────────────────────── [👤 RadioTEDU Member  ◆ 420 Gold] ─╮
 │  [1: Stations]   2: Visualizer   3: Study & Lyrics   4: Account                                               │
 ├───────────────────────────────────┬───────────────────────────────────────────────────────────────────────────┤
 │ STATIONS (9 CHANNELS)             │ LIVE AUDIO SPECTRUM & STREAM INFO                                         │
@@ -177,8 +177,8 @@ Gold için RadioTEDU / TEDÜ ERP eşleştirme (+20 Gold / saat):
 
 ```bash
 radiotedu login
-# veya https://radiotedu.com/erp/device adresindeki 8-haneli kodla:
-radiotedu login --code=AAAA-BBBB
+# TEDÜ / ERP hesabıyla:
+radiotedu login --tedu
 ```
 
 ---
@@ -286,7 +286,7 @@ Birleşik giriş: otomatik tarayıcı cihaz eşleştirme, e-posta/parola, TEDÜ 
 `2` → terminalde maskeli parola ile giriş.
 
 ### 3. TEDÜ / ERP Kodu
-`3` → `https://radiotedu.com/erp/device` ekranındaki 8-haneli kodu gir.
+TEDÜ / ERP hesabı → `radiotedu login --tedu`.
 
 ### Security Architecture
 
@@ -307,7 +307,7 @@ radiotedu play classic --quality=flac --player=mpv
 radiotedu play lofi --quality=low
 radiotedu login
 radiotedu login --tedu
-radiotedu login --code=AAAA-BBBB
+radiotedu login --tedu
 radiotedu account
 radiotedu gold
 radiotedu study start library 45
@@ -336,7 +336,7 @@ npm run check  # tüm src/ + lib/ + bin/ için node --check
 - `✔ Gold balance only accepts a non-negative server integer`
 - `✔ station aliases keep cazz as the public mount`
 - `✔ keyboard and SGR mouse input are recognized`
-- `✔ device pairing code 8-char 4-4 hyphen`
+- `✔ sign-in form accepts every typed character`
 - `✔ all views fit narrow/standard/wide windows`
 - `✔ scrolled click selects visible station`
 - `✔ empty space is not a selection target`

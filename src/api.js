@@ -1,32 +1,43 @@
 const {loadAuth, saveAuth, clearAuth} = require('./store');
+const {cleanEmail} = require('./typed-input');
+const {version} = require('../package.json');
 
-const API_BASE = (process.env.RADIOTEDU_API_BASE || 'https://radiotedu.com/jukebox/api/v1').replace(/\/$/, '');
+const API_BASE = (process.env.RADIOTEDU_API_BASE || 'https://radiotedu.com/social/api/v1').replace(/\/$/, '');
+// E-mail and password sign-in lives here; the sessions it issues can only be renewed and ended here.
+const NATIVE_API_BASE = (process.env.RADIOTEDU_API_BASE || 'https://radiotedu.com/jukebox/api/v1').replace(/\/$/, '');
+const REQUEST_TIMEOUT_MS = 20_000;
+// These calls start a session: they must not send, renew or delete the one already saved.
+const SESSIONLESS = /^\/auth\/(login|device\/|erp-link\/login\/)/;
 let refreshPromise = null;
 
 function unwrap(payload) {
   return payload && payload.data !== undefined ? payload.data : payload;
 }
 
-async function refreshSession(auth) {
+async function refreshSession(auth, base = API_BASE) {
   if (!auth?.refresh_token) throw new Error('No refresh token available.');
-  const response = await fetch(`${API_BASE}/auth/refresh`, {
+  const response = await fetch(`${base}/auth/refresh`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     method: 'POST',
     headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
     body: JSON.stringify({refresh_token: auth.refresh_token}),
   });
   const payload = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(payload?.error || `Session refresh failed (${response.status})`);
+  if (!response.ok) {
+    if (response.status < 500 && response.status !== 429 && base !== NATIVE_API_BASE) return refreshSession(auth, NATIVE_API_BASE);
+    throw Object.assign(new Error(payload?.error || `Session refresh failed (${response.status})`), {status: response.status});
+  }
   const session = unwrap(payload);
   if (!session?.access_token || !session?.refresh_token) throw new Error('Session refresh response was invalid.');
   saveAuth({...auth, access_token: session.access_token, refresh_token: session.refresh_token, user: session.user || auth.user || null});
   return loadAuth();
 }
 
-async function request(path, options = {}, retried = false) {
-  const auth = loadAuth();
-  const headers = {'Accept': 'application/json', 'User-Agent': 'radiotedu-tui/1.4.4', ...(options.body ? {'Content-Type': 'application/json'} : {}), ...(options.headers || {})};
+async function request(path, {base = API_BASE, ...options} = {}, retried = false) {
+  const auth = SESSIONLESS.test(path) ? null : loadAuth();
+  const headers = {'Accept': 'application/json', 'User-Agent': `radiotedu-tui/${version}`, ...(options.body ? {'Content-Type': 'application/json'} : {}), ...(options.headers || {})};
   if (auth?.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
-  const response = await fetch(`${API_BASE}${path}`, {...options, headers});
+  const response = await fetch(`${base}${path}`, {signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...options, headers});
   const text = await response.text();
   let payload;
   try { payload = text ? JSON.parse(text) : null; } catch { payload = {raw: text}; }
@@ -35,22 +46,23 @@ async function request(path, options = {}, retried = false) {
       refreshPromise ||= refreshSession(auth);
       await refreshPromise;
       refreshPromise = null;
-      return request(path, options, true);
+      return request(path, {base, ...options}, true);
     } catch (error) {
       refreshPromise = null;
-      clearAuth();
+      // A dropped connection or a busy server is not a reason to sign the listener out.
+      if (error.status && error.status < 500 && error.status !== 429) clearAuth();
       throw error;
     }
   }
   if (!response.ok) {
     if (response.status === 401 && auth) clearAuth();
-    throw new Error(payload?.error || payload?.message || `RadioTEDU API returned ${response.status}`);
+    throw Object.assign(new Error(payload?.error || payload?.message || `RadioTEDU API returned ${response.status}`), {status: response.status});
   }
   return unwrap(payload);
 }
 
 async function login(email, password) {
-  const session = await request('/auth/login', {method: 'POST', body: JSON.stringify({email, password})});
+  const session = await request('/auth/login', {base: NATIVE_API_BASE, method: 'POST', body: JSON.stringify({email: cleanEmail(email), password})});
   if (!session?.access_token || !session?.refresh_token) throw new Error('Login response did not contain a valid session.');
   saveAuth({access_token: session.access_token, refresh_token: session.refresh_token, user: session.user || null});
   return session.user || await me();
@@ -68,7 +80,13 @@ async function heartbeatListening(sessionId, nonce) {
 }
 
 async function logout() {
-  try { await request('/auth/logout', {method: 'POST'}); } finally { clearAuth(); }
+  // Without the refresh token the server cannot end the session, only this computer would forget it.
+  const refreshToken = loadAuth()?.refresh_token;
+  const body = JSON.stringify(refreshToken ? {refresh_token: refreshToken} : {});
+  clearAuth();
+  // Each service ignores a token the other one issued.
+  const results = await Promise.allSettled([API_BASE, NATIVE_API_BASE].map(base => request('/auth/logout', {base, method: 'POST', body})));
+  if (results.every(result => result.status === 'rejected')) throw results[0].reason;
 }
 
 async function startErpLogin(returnUri, pkce) {
@@ -108,17 +126,6 @@ async function exchangeErpCode(code, codeVerifier) {
   return session.user || await me();
 }
 
-async function verifyPairCode(code) {
-  const normalized = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const formatted = normalized.length === 8 ? `${normalized.slice(0, 4)}-${normalized.slice(4)}` : code.trim();
-  const session = await request('/auth/device/verify', {method: 'POST', body: JSON.stringify({
-    code: formatted,
-  })});
-  if (!session?.access_token || !session?.refresh_token) throw new Error('Eşleme kodu doğrulanamadı veya süresi doldu.');
-  saveAuth({access_token: session.access_token, refresh_token: session.refresh_token, user: session.user || null});
-  return session.user || await me();
-}
-
 async function startStudySession(location, clientSessionId, targetMinutes) {
   return request('/study/sessions/start', {method: 'POST', body: JSON.stringify({location, clientSessionId, sessionType: 'study', ...(targetMinutes ? {pomodoroTargetMinutes: targetMinutes} : {})})});
 }
@@ -129,13 +136,6 @@ async function heartbeatStudySession(sessionId, nonce, studiedSecondsDelta) {
 
 async function finishStudySession(sessionId, nonce) {
   return request(`/study/sessions/${encodeURIComponent(sessionId)}/finish`, {method: 'POST', body: JSON.stringify({nonce})});
-}
-
-async function requestPairCode(email, displayName = 'RadioTEDU Terminal') {
-  return request('/auth/device/code', {
-    method: 'POST',
-    body: JSON.stringify({email, display_name: displayName}),
-  });
 }
 
 async function initDeviceAuth() {
@@ -172,4 +172,4 @@ async function pollDeviceAuth(deviceToken) {
   return session;
 }
 
-module.exports = {API_BASE, request, login, me, gamificationHome, startListening, heartbeatListening, logout, startErpLogin, validateAuthorizationUrl, exchangeErpCode, requestPairCode, verifyPairCode, initDeviceAuth, pollDeviceAuth, startStudySession, heartbeatStudySession, finishStudySession};
+module.exports = {API_BASE, request, login, me, gamificationHome, startListening, heartbeatListening, logout, startErpLogin, validateAuthorizationUrl, exchangeErpCode, initDeviceAuth, pollDeviceAuth, startStudySession, heartbeatStudySession, finishStudySession};

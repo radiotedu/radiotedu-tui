@@ -64,29 +64,6 @@ test('keyboard and SGR mouse input are recognized', () => {
   assert.deepEqual(parseInput(Buffer.from('\x1b[<64;1;1M')), {type: 'mouse', button: 64, x: 1, y: 1, release: false});
 });
 
-test('device pairing code formats 8 characters into 4-4 with hyphen', () => {
-  const code = 'abcd1234';
-  const normalized = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const formatted = normalized.length === 8 ? `${normalized.slice(0, 4)}-${normalized.slice(4)}` : code;
-  assert.equal(formatted, 'ABCD-1234');
-});
-
-test('onLoginPairStart invocation is resilient to synchronous return and errors', async () => {
-  const syncHandler = () => undefined;
-  await assert.doesNotReject(async () => {
-    try {
-      await Promise.resolve(syncHandler());
-    } catch {}
-  });
-
-  const throwingHandler = () => { throw new Error('browser launch blocked'); };
-  await assert.doesNotReject(async () => {
-    try {
-      await Promise.resolve(throwingHandler());
-    } catch {}
-  });
-});
-
 test('Focus Pomodoro matches radiotedu.com/focus presets and timer progression', () => {
   const defaultPomo = {
     preset: '25/5',

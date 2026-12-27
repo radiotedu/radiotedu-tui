@@ -2,6 +2,20 @@
 
 Tüm önemli değişiklikler bu dosyada tutulur. Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), sürümleme: SemVer.
 
+## [1.4.5] — 2026-12-27
+
+### Fixed
+- Giriş ekranında `k`, `j`, `-`, `_`, `+`, `=` karakterleri yazılamıyordu.
+- Tarayıcıdan onaylanan oturum, hesap bilgisi başka servisten istendiği için kayboluyordu; hesap istekleri artık her oturumu tanıyan servise gidiyor.
+- Yanlış şifre ya da kısa bağlantı kopması kayıtlı oturumu artık silmiyor; onay beklerken kopma girişi bozmuyor.
+- E-postadaki boşluk, görünmez karakter ve `İ/ı` temizleniyor; yapıştırılan şifre satır sonuyla birlikte alınmıyor.
+- Giriş sürerken ikinci Enter yeni deneme sayılmıyor, Esc uygulamayı çökertmiyor, Ctrl+C her ekranda çıkıyor.
+- Çıkış yapınca oturum sunucuda da kapanıyor. Hatalar anlaşılır Türkçe.
+
+### Changed
+- Sunucuda kapatılmış olan "8 haneli kodu buraya yaz" girişi kaldırıldı; `--code`, `--pair` ve `--device` tarayıcı onayını başlatır.
+- Süresi dolan ya da reddedilen kod için `R` ile yeni kod alınır.
+
 ## [1.4.4] — 2026-09-20
 
 ### Added

@@ -1,3 +1,6 @@
+const {StringDecoder} = require('node:string_decoder');
+const {cleanEmail, isEmail, friendlyError} = require('./typed-input');
+const {version} = require('../package.json');
 const readline = require('node:readline');
 
 const ESC = '\x1b[';
@@ -170,10 +173,10 @@ function renderModalLines(modal, totalCols, maxRows) {
     boxLines.push(wrapLine(''));
     boxLines.push(wrapLine(`  ${C.spotifyGreen}${C.bold}[1]${C.reset} 🌐 ${C.white}Tarayıcı ile Hızlı Oturum Aç (Otomatik Onay)${C.reset}`));
     boxLines.push(wrapLine(`  ${C.yellow}${C.bold}[2]${C.reset} 📧 ${C.white}RadioTEDU Hesabı (E-Posta & Şifre)${C.reset}`));
-    boxLines.push(wrapLine(`  ${C.cyan}${C.bold}[3]${C.reset} 🏛️ ${C.white}TEDÜ / ERP Girişi (8 Haneli Kod: AAAA-BBBB)${C.reset}`));
+    boxLines.push(wrapLine(`      ${C.gray}TEDÜ / ERP hesabı: çıkıp ${C.white}radiotedu login --tedu${C.gray} yaz${C.reset}`));
     boxLines.push(wrapLine(''));
     boxLines.push(wrapLine(`  ${C.darkGray}${'─'.repeat(innerW - 4)}${C.reset}`));
-    boxLines.push(wrapLine(`  ${C.gray}Klavyeden ${C.white}[1]${C.gray}, ${C.white}[2]${C.gray} veya ${C.white}[3]${C.gray}'e basın  ·  ${C.white}[Esc]${C.gray} İptal${C.reset}`));
+    boxLines.push(wrapLine(`  ${C.gray}Klavyeden ${C.white}[1]${C.gray} veya ${C.white}[2]${C.gray}'ye bas  ·  ${C.white}[Esc]${C.gray} İptal${C.reset}`));
     boxLines.push(padVisible(`${padLeft}${C.gold}╰${'─'.repeat(modalW - 2)}╯${C.reset}`, totalCols));
   } else if (modal.type === 'device_poll') {
     boxLines.push(padVisible(`${padLeft}${C.gold}╭─ 🌐 RADIOTEDU WEB İLE GİRİŞ ${'─'.repeat(Math.max(0, modalW - 32))}╮${C.reset}`, totalCols));
@@ -185,32 +188,14 @@ function renderModalLines(modal, totalCols, maxRows) {
     boxLines.push(wrapLine(`     ${C.spotifyGreen}${C.bold}[ ${modal.userCode || '--------'} ]${C.reset}`));
     boxLines.push(wrapLine(''));
     const statusText = modal.status
-      ? (modal.status.includes('Hata') || modal.status.includes('reddedildi') || modal.status.includes('doldu')
+      ? (modal.status.includes('Hata') || modal.retry
           ? `${C.brightRed}⚠️ ${modal.status}${C.reset}`
           : `${C.yellow}⏳ ${modal.status}${C.reset}`)
       : `${C.yellow}⏳ Tarayıcıda onay bekleniyor...${C.reset}`;
     boxLines.push(wrapLine(`  ${statusText}`));
-    boxLines.push(wrapLine(`  ${C.darkGray}(Sitede 'Onayla' butonuna bastığınızda terminal otomatik bağlanır)${C.reset}`));
+    boxLines.push(wrapLine(`  ${C.darkGray}(Sayfada onayladığında terminal kendiliğinden bağlanır)${C.reset}`));
     boxLines.push(wrapLine(''));
-    boxLines.push(wrapLine(`  ${C.gray}${C.white}[O]${C.gray} Sayfayı Tekrar Aç  ·  ${C.white}[Esc]${C.gray} İptal${C.reset}`));
-    boxLines.push(padVisible(`${padLeft}${C.gold}╰${'─'.repeat(modalW - 2)}╯${C.reset}`, totalCols));
-  } else if (modal.type === 'pair') {
-    boxLines.push(padVisible(`${padLeft}${C.gold}╭─ 🏛️ TEDÜ / ERP GİRİŞİ (8 HANELİ KOD) ${'─'.repeat(Math.max(0, modalW - 40))}╮${C.reset}`, totalCols));
-    boxLines.push(wrapLine(`  ${C.gray}1. Tarayıcınızda ${C.white}radiotedu.com/erp/device${C.gray} sayfası açıldı.${C.reset}`));
-    boxLines.push(wrapLine(`  ${C.gray}   (Giriş yapmadıysanız TEDÜ hesabınızla oturum açın)${C.reset}`));
-    boxLines.push(wrapLine(`  ${C.gray}2. Sitede gösterilen 8 haneli kodu buraya girin:${C.reset}`));
-    boxLines.push(wrapLine(''));
-
-    const codeCursor = `${C.spotifyGreen}█${C.reset}`;
-    const codeVal = (modal.code || '') + codeCursor;
-    boxLines.push(wrapLine(`  Eşleme Kodu : ${C.spotifyGreen}[${C.reset} ${padVisible(codeVal, 24)} ${C.spotifyGreen}]${C.reset}`));
-    boxLines.push(wrapLine(''));
-    boxLines.push(wrapLine(`  ${C.darkGray}[Enter] Onayla ve Giriş Yap  ·  [Esc] İptal${C.reset}`));
-
-    const statusText = modal.status
-      ? (modal.status.includes('Hata') ? `${C.brightRed}⚠️ ${modal.status}${C.reset}` : `${C.yellow}⏳ ${modal.status}${C.reset}`)
-      : '';
-    boxLines.push(wrapLine(`  ${statusText}`));
+    boxLines.push(wrapLine(`  ${C.gray}${C.white}[O]${C.gray} Sayfayı Tekrar Aç  ·  ${C.white}[R]${C.gray} Yeni Kod  ·  ${C.white}[Esc]${C.gray} İptal${C.reset}`));
     boxLines.push(padVisible(`${padLeft}${C.gold}╰${'─'.repeat(modalW - 2)}╯${C.reset}`, totalCols));
   } else if (modal.type === 'creds') {
     boxLines.push(padVisible(`${padLeft}${C.gold}╭─ 📧 RADIOTEDU HESAP GİRİŞİ ${'─'.repeat(Math.max(0, modalW - 30))}╮${C.reset}`, totalCols));
@@ -226,7 +211,7 @@ function renderModalLines(modal, totalCols, maxRows) {
     const passBorder = isPass ? C.spotifyGreen : C.darkGray;
 
     const emailVal = truncateVisible(modal.email || '', 34) + emailCursor;
-    const passVal = '•'.repeat((modal.password || '').length) + passCursor;
+    const passVal = '•'.repeat(Math.min(34, (modal.password || '').length)) + passCursor;
 
     boxLines.push(wrapLine(`  E-Posta : ${emailBorder}[${C.reset} ${padVisible(emailVal, 36)} ${emailBorder}]${C.reset}`));
     boxLines.push(wrapLine(`  Şifre   : ${passBorder}[${C.reset} ${padVisible(passVal, 36)} ${passBorder}]${C.reset}`));
@@ -292,7 +277,7 @@ function draw(state) {
     : `${C.spotifyGreen}● ${C.white}${C.bold}${accountLabel}${C.reset}${goldText}${studyText} `;
 
   const headerTitle = ` 📻 ${C.bold}${C.white}RADIOTEDU${C.reset} ${C.red}//${C.reset} ${C.gray}STUDIO CONSOLE${C.reset} `;
-  const headerRight = `${C.darkGray}v1.4.4 ─╮${C.reset}`;
+  const headerRight = `${C.darkGray}v${version} ─╮${C.reset}`;
   const fillHeader = Math.max(0, totalCols - stripAnsi(headerTitle).length - stripAnsi(headerRight).length - 2);
 
   lines.push(`${C.slateBorder}╭─${C.reset}${headerTitle}${C.slateBorder}${'─'.repeat(fillHeader)}${C.reset}${headerRight}`);
@@ -613,18 +598,21 @@ function draw(state) {
 
 function parseInput(buffer) {
   const input = buffer.toString('utf8');
-  if (input === '\u0003') return {type: 'key', key: 'q'};
+  if (input === '\u0003') return {type: 'key', key: 'q', ctrlC: true};
   if (input === '\x1b') return {type: 'key', key: 'escape'};
   if (input === '\x7f' || input === '\b' || input === '\x08') return {type: 'key', key: 'backspace'};
-  if (input === '\x1b[A' || input === 'k') return {type: 'key', key: 'up'};
-  if (input === '\x1b[B' || input === 'j') return {type: 'key', key: 'down'};
+  if (input === '\x1b[A') return {type: 'key', key: 'up'};
+  if (input === '\x1b[B') return {type: 'key', key: 'down'};
+  // Shortcuts that are also ordinary text keep the typed character for the sign-in fields.
+  if (input === 'k') return {type: 'key', key: 'up', raw: input};
+  if (input === 'j') return {type: 'key', key: 'down', raw: input};
   if (input === '\x1b[C') return {type: 'key', key: 'right'};
   if (input === '\x1b[D') return {type: 'key', key: 'left'};
   if (input === '\r' || input === '\n') return {type: 'key', key: 'enter'};
   if (input === ' ') return {type: 'key', key: 'space'};
-  if (input === '\t') return {type: 'key', key: 'tab'};
-  if (input === '+' || input === '=') return {type: 'key', key: 'volup'};
-  if (input === '-' || input === '_') return {type: 'key', key: 'voldown'};
+  if (input === '\t' || input === '\x1b[Z') return {type: 'key', key: 'tab'};
+  if (input === '+' || input === '=') return {type: 'key', key: 'volup', raw: input};
+  if (input === '-' || input === '_') return {type: 'key', key: 'voldown', raw: input};
   const mouse = input.match(/^\x1b\[<([0-9]+);([0-9]+);([0-9]+)([mM])$/);
   if (mouse) return {type: 'mouse', button: Number(mouse[1]), x: Number(mouse[2]), y: Number(mouse[3]), release: mouse[4] === 'm'};
   if (input.length === 1) return {type: 'key', key: input.toLowerCase(), raw: input};
@@ -642,8 +630,6 @@ async function runTui({
   onAccount,
   onLogin,
   onLoginCreds,
-  onLoginPairStart,
-  onLoginPairCode,
   onLoginDeviceStart = null,
   onLoginDevicePoll = null,
   onOpenExternal = null,
@@ -688,6 +674,7 @@ async function runTui({
     };
 
     let inputBuffer = '';
+    const decoder = new StringDecoder('utf8');
     let rendering = false;
     const render = () => {
       if (!rendering) {
@@ -801,6 +788,12 @@ async function runTui({
 
     const handle = async (event) => {
       if (!event) return;
+      if (event.ctrlC) {
+        cleanup();
+        onQuit();
+        resolve();
+        return;
+      }
 
       // MODAL DIALOG INTERACTION
       if (state.modal) {
@@ -844,6 +837,68 @@ async function runTui({
             return;
           }
 
+          const startDeviceFlow = () => {
+            state.modal = {
+              type: 'device_poll',
+              deviceToken: '',
+              userCode: '...',
+              url: 'https://radiotedu.com/device',
+              status: 'Oturum başlatılıyor...',
+              pollTimer: null,
+            };
+            const modal = state.modal;
+            const stop = (text) => {
+              if (modal.pollTimer) clearInterval(modal.pollTimer);
+              modal.pollTimer = null;
+              modal.status = text;
+              modal.retry = true;
+              if (state.modal === modal) render();
+            };
+            render();
+
+            (async () => {
+              try {
+                const init = await onLoginDeviceStart?.();
+                if (state.modal !== modal) return;
+                modal.deviceToken = init?.deviceToken || '';
+                modal.userCode = init?.userCode || '--------';
+                modal.url = init?.verificationUrl || 'https://radiotedu.com/device';
+                modal.status = 'Tarayıcıda onay bekleniyor...';
+                render();
+                const deadline = Date.now() + (init?.expiresIn || 600) * 1000;
+                let polling = false;
+                modal.pollTimer = setInterval(async () => {
+                  if (state.modal !== modal) { clearInterval(modal.pollTimer); return; }
+                  if (polling) return;
+                  if (Date.now() > deadline) return stop('Kodun süresi doldu. Yeni kod için R tuşuna bas.');
+                  polling = true;
+                  try {
+                    const pollRes = await onLoginDevicePoll?.(modal.deviceToken);
+                    if (pollRes?.status === 'approved') {
+                      clearInterval(modal.pollTimer);
+                      modal.pollTimer = null;
+                      state.account = pollRes.user;
+                      if (state.modal === modal) state.modal = null;
+                      state.status = `Giriş başarılı · ${pollRes.user?.label || pollRes.user?.display_name || 'RadioTEDU'}`;
+                      render();
+                    } else if (pollRes?.status === 'denied') {
+                      stop('İstek tarayıcıda reddedildi. Yeni kod için R tuşuna bas.');
+                    } else if (pollRes?.status === 'expired' || pollRes?.status === 'claimed') {
+                      stop('Kod artık geçerli değil. Yeni kod için R tuşuna bas.');
+                    }
+                  } catch (err) {
+                    // Short network drops are ignored; a request the server no longer knows is final.
+                    if (err?.status === 400 || err?.status === 404) stop('Kod artık geçerli değil. Yeni kod için R tuşuna bas.');
+                  } finally {
+                    polling = false;
+                  }
+                }, (init?.interval || 2) * 1000);
+              } catch (err) {
+                stop(`Hata: ${friendlyError(err)}`);
+              }
+            })();
+          };
+
           if (state.modal.type === 'device_poll') {
             if (event.key === 'escape' || event.key === 'q') {
               if (state.modal.pollTimer) {
@@ -854,7 +909,12 @@ async function runTui({
               render();
               return;
             }
-            if (event.key === 'o' || event.key === 'O') {
+            if (event.key === 'r') {
+              if (state.modal.pollTimer) clearInterval(state.modal.pollTimer);
+              startDeviceFlow();
+              return;
+            }
+            if (event.key === 'o') {
               if (state.modal.url) {
                 try {
                   Promise.resolve(onOpenExternal?.(state.modal.url)).catch(() => {});
@@ -864,82 +924,6 @@ async function runTui({
             }
             return;
           }
-
-          const startDeviceFlow = () => {
-            state.modal = {
-              type: 'device_poll',
-              deviceToken: '',
-              userCode: '...',
-              url: 'https://radiotedu.com/device',
-              status: 'Oturum başlatılıyor...',
-              pollTimer: null,
-            };
-            render();
-
-            (async () => {
-              try {
-                const init = await onLoginDeviceStart?.();
-                if (!state.modal || state.modal.type !== 'device_poll') return;
-                state.modal.deviceToken = init?.deviceToken || '';
-                state.modal.userCode = init?.userCode || '--------';
-                state.modal.url = init?.verificationUrl || 'https://radiotedu.com/device';
-                state.modal.status = 'Tarayıcıda onay bekleniyor...';
-                render();
-
-                const timer = setInterval(async () => {
-                  if (!state.modal || state.modal.type !== 'device_poll' || !state.modal.deviceToken) {
-                    clearInterval(timer);
-                    return;
-                  }
-                  try {
-                    const pollRes = await onLoginDevicePoll?.(state.modal.deviceToken);
-                    if (!state.modal || state.modal.type !== 'device_poll') {
-                      clearInterval(timer);
-                      return;
-                    }
-                    if (pollRes?.status === 'approved') {
-                      clearInterval(timer);
-                      if (state.modal) state.modal.pollTimer = null;
-                      state.account = pollRes.user;
-                      state.modal = null;
-                      state.status = `Giriş başarılı · ${pollRes.user?.label || pollRes.user?.display_name || 'RadioTEDU'}`;
-                      render();
-                      return;
-                    }
-                    if (pollRes?.status === 'denied') {
-                      clearInterval(timer);
-                      if (state.modal) {
-                        state.modal.pollTimer = null;
-                        state.modal.status = 'Oturum isteği tarayıcıda reddedildi.';
-                        render();
-                      }
-                      return;
-                    }
-                    if (pollRes?.status === 'expired') {
-                      clearInterval(timer);
-                      if (state.modal) {
-                        state.modal.pollTimer = null;
-                        state.modal.status = 'Oturum onay süresi doldu.';
-                        render();
-                      }
-                      return;
-                    }
-                  } catch (err) {
-                    // ignore transient network errors during polling
-                  }
-                }, (init?.interval || 2) * 1000);
-
-                if (state.modal) {
-                  state.modal.pollTimer = timer;
-                }
-              } catch (err) {
-                if (state.modal && state.modal.type === 'device_poll') {
-                  state.modal.status = `Hata: ${err?.message || err}`;
-                  render();
-                }
-              }
-            })();
-          };
 
           if (state.modal.type === 'choice') {
             if (event.key === '1') {
@@ -951,60 +935,61 @@ async function runTui({
               render();
               return;
             }
-            if (event.key === '3') {
-              state.modal = {type: 'pair', code: '', status: 'Tarayıcıda radiotedu.com/erp/device açılıyor...'};
-              render();
-              try {
-                Promise.resolve(onLoginPairStart?.()).catch((err) => {
-                  if (state.modal) state.modal.status = `Tarayıcı açılamadı: ${err?.message || err}`;
-                  render();
-                });
-              } catch (err) {
-                if (state.modal) state.modal.status = `Tarayıcı açılamadı: ${err?.message || err}`;
-                render();
-              }
-              return;
-            }
             return;
           }
 
           if (state.modal.type === 'creds') {
+            // One attempt at a time: a second Enter would count as another wrong password.
+            if (state.modal.busy) return;
             if (event.key === 'tab') {
               state.modal.field = state.modal.field === 'email' ? 'password' : 'email';
               render();
               return;
             }
             if (event.key === 'backspace') {
-              state.modal[state.modal.field] = state.modal[state.modal.field].slice(0, -1);
+              state.modal[state.modal.field] = Array.from(state.modal[state.modal.field]).slice(0, -1).join('');
               render();
               return;
             }
             if (event.key === 'enter') {
-              if (state.modal.field === 'email' && !state.modal.password) {
+              const modal = state.modal;
+              if (modal.email) modal.email = cleanEmail(modal.email);
+              if (modal.email && !isEmail(modal.email)) {
+                modal.field = 'email';
+                modal.status = 'Hata: e-postayı tam yaz (örn. ad@tedu.edu.tr).';
+                render();
+                return;
+              }
+              modal.status = '';
+              if (modal.email && state.modal.field === 'email' && !state.modal.password) {
                 state.modal.field = 'password';
                 render();
                 return;
               }
               if (!state.modal.email || !state.modal.password) {
-                state.modal.status = 'E-posta ve şifre gereklidir.';
+                state.modal.field = state.modal.email ? 'password' : 'email';
+                state.modal.status = 'Hata: e-posta ve şifrenin ikisini de yaz.';
                 render();
                 return;
               }
-              state.modal.status = 'Giriş yapılıyor, lütfen bekleyin...';
+              modal.busy = true;
+              modal.status = 'Giriş yapılıyor, lütfen bekle...';
               render();
               try {
-                const acc = await onLoginCreds?.(state.modal.email, state.modal.password);
+                const acc = await onLoginCreds?.(modal.email, modal.password);
                 state.account = acc;
-                state.modal = null;
+                if (state.modal === modal) state.modal = null;
                 state.status = `Giriş başarılı · ${acc.label}`;
               } catch (err) {
-                state.modal.status = `Hata: ${err.message}`;
+                modal.busy = false;
+                modal.field = 'password';
+                modal.status = `Hata: ${friendlyError(err)}`;
               }
               render();
               return;
             }
-            const char = event.raw || (event.key === 'space' ? ' ' : event.key);
-            if (char && char.length === 1 && !char.startsWith('\x1b') && char !== '\r' && char !== '\n' && char !== '\t') {
+            const char = event.raw || (event.key === 'space' ? ' ' : '');
+            if (char && Array.from(char).length === 1 && char >= ' ') {
               state.modal[state.modal.field] += char;
               render();
               return;
@@ -1012,51 +997,6 @@ async function runTui({
             return;
           }
 
-          if (state.modal.type === 'pair') {
-            if (event.key === 'backspace') {
-              if (state.modal.code.endsWith('-')) {
-                state.modal.code = state.modal.code.slice(0, -2);
-              } else {
-                state.modal.code = state.modal.code.slice(0, -1);
-              }
-              render();
-              return;
-            }
-            if (event.key === 'enter') {
-              const cleanCode = state.modal.code.trim();
-              if (!cleanCode || cleanCode.replace(/[^A-Za-z0-9]/g, '').length < 8) {
-                state.modal.status = 'Lütfen 8 haneli kodu girin (örn: AAAA-BBBB).';
-                render();
-                return;
-              }
-              state.modal.status = 'Doğrulanıyor, lütfen bekleyin...';
-              render();
-              try {
-                const acc = await onLoginPairCode?.(cleanCode);
-                state.account = acc;
-                state.modal = null;
-                state.status = `Giriş başarılı · ${acc.label}`;
-              } catch (err) {
-                state.modal.status = `Hata: ${err.message}`;
-              }
-              render();
-              return;
-            }
-            const raw = event.raw || event.key;
-            if (raw && raw.length === 1 && !raw.startsWith('\x1b') && raw !== '\r' && raw !== '\n' && raw !== '\t') {
-              const char = raw.toUpperCase();
-              if (/^[A-Z0-9]$/.test(char) && state.modal.code.length < 9) {
-                if (state.modal.code.length === 4 && !state.modal.code.includes('-')) {
-                  state.modal.code += '-';
-                }
-                state.modal.code += char;
-                if (state.modal.code.length === 4) state.modal.code += '-';
-                render();
-                return;
-              }
-            }
-            return;
-          }
         }
 
         // Mouse clicks on modal
@@ -1074,20 +1014,6 @@ async function runTui({
             if (event.y === 8) {
               state.modal = {type: 'creds', field: 'email', email: '', password: '', status: ''};
               render();
-              return;
-            }
-            if (event.y === 9) {
-              state.modal = {type: 'pair', code: '', status: 'Tarayıcıda radiotedu.com/erp/device açılıyor...'};
-              render();
-              try {
-                Promise.resolve(onLoginPairStart?.()).catch((err) => {
-                  if (state.modal) state.modal.status = `Tarayıcı açılamadı: ${err?.message || err}`;
-                  render();
-                });
-              } catch (err) {
-                if (state.modal) state.modal.status = `Tarayıcı açılamadı: ${err?.message || err}`;
-                render();
-              }
               return;
             }
             if (event.y >= 11) {
@@ -1441,7 +1367,7 @@ async function runTui({
     };
 
     const dataHandler = async (chunk) => {
-      inputBuffer += chunk.toString('utf8');
+      inputBuffer += decoder.write(chunk);
       while (inputBuffer.length > 0) {
         if (inputBuffer.startsWith('\x1b[<')) {
           const m = inputBuffer.match(/^\x1b\[<[0-9]+;[0-9]+;[0-9]+[mM]/);
@@ -1454,7 +1380,7 @@ async function runTui({
           if (inputBuffer.length < 16) break;
         }
         if (inputBuffer.startsWith('\x1b')) {
-          const escSeq = inputBuffer.match(/^\x1b(?:\[[A-Z0-9]+|.)?/);
+          const escSeq = inputBuffer.match(/^\x1b(?:\[[0-9;?]*[A-Za-z~]|O[A-Z]|.)?/);
           if (escSeq) {
             const event = parseInput(Buffer.from(escSeq[0], 'utf8'));
             inputBuffer = inputBuffer.slice(escSeq[0].length);
@@ -1462,8 +1388,8 @@ async function runTui({
             continue;
           }
         }
-        const ch = inputBuffer[0];
-        inputBuffer = inputBuffer.slice(1);
+        const ch = String.fromCodePoint(inputBuffer.codePointAt(0));
+        inputBuffer = inputBuffer.slice(ch.length);
         await handle(parseInput(Buffer.from(ch, 'utf8')));
       }
     };

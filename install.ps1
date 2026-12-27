@@ -73,7 +73,7 @@ if (Get-Command radiotedu -ErrorAction SilentlyContinue) {
     Write-Host ''
     Write-Host 'To sign in with your RadioTEDU account or device code:' -ForegroundColor White
     Write-Host '  radiotedu login' -ForegroundColor Cyan
-    Write-Host '  (Visit https://radiotedu.com/device or https://radiotedu.com/erp/device)' -ForegroundColor Gray
+    Write-Host '  (Visit https://radiotedu.com/device)' -ForegroundColor Gray
     Write-Host ''
 } else {
     Write-Host '[!] radiotedu installed, but the npm global bin directory might not be in your current PATH.' -ForegroundColor Yellow
