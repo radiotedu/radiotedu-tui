@@ -398,9 +398,6 @@ async function runTui({
               state.pomodoro.phase = 'break';
               state.pomodoro.secondsLeft = state.pomodoro.breakMinutes * 60;
               state.status = `🍅 Focus complete! Time for a ${state.pomodoro.breakMinutes}m break.`;
-              if (state.account && Number.isInteger(state.account.gold)) {
-                state.account.gold += (state.pomodoro.focusMinutes === 50 ? 20 : 10);
-              }
             } else {
               state.pomodoro.completedBreak++;
               state.pomodoro.phase = 'focus';

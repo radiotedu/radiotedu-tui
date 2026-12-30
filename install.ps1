@@ -1,83 +1,62 @@
-# RadioTEDU CLI (radiotedu-tui) Windows PowerShell Installer
-# Usage: irm https://radiotedu.com/install.ps1 | iex
-
+﻿# RadioTEDU Terminal — Windows PowerShell
+# Source: https://github.com/radiotedu/radiotedu-tui
 $ErrorActionPreference = 'Stop'
 
-Write-Host ''
-Write-Host '================================================' -ForegroundColor Red
-Write-Host '  RadioTEDU CLI Installer (Windows / PowerShell)' -ForegroundColor White
-Write-Host '================================================' -ForegroundColor Red
-Write-Host ''
-
-# 1. Check Node.js
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Write-Host '[!] Node.js is not installed.' -ForegroundColor Yellow
-    Write-Host '    Please install Node.js (v18 or newer) from https://nodejs.org/' -ForegroundColor Yellow
-    Write-Host '    Or run: winget install OpenJS.NodeJS.LTS' -ForegroundColor Cyan
-    exit 1
+    throw 'Node.js is required. Install the current LTS release from https://nodejs.org or use: winget install OpenJS.NodeJS.LTS'
 }
+$terminalNodeMajor = [int]((& node --version).TrimStart('v').Split('.')[0])
+if ($terminalNodeMajor -lt 18) { throw 'RadioTEDU requires Node.js 18 or newer. Please install the current LTS release.' }
+$terminalNpm = Get-Command npm.cmd -ErrorAction SilentlyContinue
+if (-not $terminalNpm) { $terminalNpm = Get-Command npm -ErrorAction SilentlyContinue }
+if (-not $terminalNpm) { throw 'npm was not found. Reinstall Node.js with npm, then open a new terminal.' }
 
-# 2. Check npm
-if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-    Write-Host '[!] npm is not found in PATH.' -ForegroundColor Yellow
-    exit 1
-}
-
-$nodeVer = (& node -v)
-Write-Host "[+] Detected Node.js: $nodeVer" -ForegroundColor Green
-
-# 3. Check audio decoder
-$hasFfplay = (Get-Command ffplay -ErrorAction SilentlyContinue)
-$hasMpv = (Get-Command mpv -ErrorAction SilentlyContinue)
-
-if ($hasFfplay) {
-    Write-Host '[+] Detected audio decoder: ffplay' -ForegroundColor Green
-} elseif ($hasMpv) {
-    Write-Host '[+] Detected audio decoder: mpv' -ForegroundColor Green
-} else {
-    Write-Host '[i] Note: Neither ffplay nor mpv was detected in PATH.' -ForegroundColor Yellow
-    Write-Host '    radiotedu-tui will automatically download a lightweight audio binary on first launch.' -ForegroundColor Gray
-    Write-Host '    Alternatively, install ffmpeg: winget install Gyan.FFmpeg' -ForegroundColor Cyan
-}
-
-# 4. Install radiotedu-tui globally via npm
-Write-Host ''
-Write-Host '[*] Installing radiotedu-tui globally via npm...' -ForegroundColor Cyan
-
-$tarballUrl = 'https://radiotedu.com/tui/radiotedu-tui.tgz'
-$installSuccess = $false
-
+$terminalCommit = $null
 try {
-    & npm install -g $tarballUrl
-    if ($LASTEXITCODE -eq 0) {
-        $installSuccess = $true
-    }
+    $terminalCommit = (Invoke-RestMethod -Uri 'https://api.github.com/repos/radiotedu/radiotedu-tui/commits/main' -Headers @{Accept='application/vnd.github+json'; 'User-Agent'='RadioTEDU-Installer/1.0'} -TimeoutSec 20).sha
 } catch {
-    $installSuccess = $false
+    $terminalCommit = $null
 }
-
-if (-not $installSuccess) {
-    Write-Host '[!] Direct tarball install failed, falling back to official GitHub repository...' -ForegroundColor Yellow
-    & npm install -g 'git+https://github.com/radiotedu/radiotedu-tui.git'
-}
-
-# 5. Verification
-Write-Host ''
-if (Get-Command radiotedu -ErrorAction SilentlyContinue) {
-    Write-Host '================================================' -ForegroundColor Green
-    Write-Host '  RadioTEDU CLI successfully installed!         ' -ForegroundColor Green
-    Write-Host '================================================' -ForegroundColor Green
-    Write-Host ''
-    Write-Host 'To launch the studio console:' -ForegroundColor White
-    Write-Host '  radiotedu' -ForegroundColor Cyan
-    Write-Host ''
-    Write-Host 'To sign in with your RadioTEDU account or device code:' -ForegroundColor White
-    Write-Host '  radiotedu login' -ForegroundColor Cyan
-    Write-Host '  (Visit https://radiotedu.com/device)' -ForegroundColor Gray
-    Write-Host ''
+if ($terminalCommit -and $terminalCommit -match '^[a-f0-9]{40}$') {
+    $terminalPackageUrl = 'https://codeload.github.com/radiotedu/radiotedu-tui/tar.gz/' + $terminalCommit
+    Write-Host "Installing RadioTEDU Terminal from GitHub commit $($terminalCommit.Substring(0,12))..."
 } else {
-    Write-Host '[!] radiotedu installed, but the npm global bin directory might not be in your current PATH.' -ForegroundColor Yellow
-    Write-Host '    Please restart your terminal or add npm global path to PATH.' -ForegroundColor Gray
-    Write-Host ''
-    Write-Host 'To find your npm global bin path, run: npm prefix -g' -ForegroundColor Cyan
+    $terminalPackageUrl = 'https://github.com/radiotedu/radiotedu-tui/archive/refs/heads/main.tar.gz'
+    Write-Host 'Installing RadioTEDU Terminal from GitHub main branch...'
 }
+
+$terminalArgs = @('install', '--global', '--ignore-scripts', $terminalPackageUrl)
+$terminalGlobalRoot = (& $terminalNpm.Source root --global | Select-Object -Last 1)
+if ($LASTEXITCODE -ne 0) { throw 'Could not determine the npm global package directory.' }
+$terminalOtherName = 'radiotedu'
+$terminalLegacy = Join-Path $terminalGlobalRoot ($terminalOtherName + '\package.json')
+if (Test-Path -LiteralPath $terminalLegacy) {
+    $terminalLegacyPackage = Get-Content -LiteralPath $terminalLegacy -Raw | ConvertFrom-Json
+    if ($terminalLegacyPackage.name -eq $terminalOtherName) {
+        # Both official package names own these two launch commands. Keep user data intact.
+        $terminalArgs += '--force'
+        Write-Host 'Updating the existing RadioTEDU command aliases. Saved account settings are preserved.'
+    }
+}
+& $terminalNpm.Source @terminalArgs
+if ($LASTEXITCODE -ne 0) { throw 'Installation failed. Account settings have not been deleted.' }
+
+$terminalPrefix = (& $terminalNpm.Source prefix --global | Select-Object -Last 1)
+$terminalCommand = Join-Path $terminalPrefix 'radiotedu.cmd'
+if (-not (Test-Path -LiteralPath $terminalCommand)) { throw 'The package was installed, but its Windows launch command is missing.' }
+& $terminalCommand --version
+if ($LASTEXITCODE -ne 0) { throw 'The installed command did not pass its version check.' }
+
+if (-not (Get-Command radiotedu -ErrorAction SilentlyContinue)) {
+    $terminalUserPath = [string][Environment]::GetEnvironmentVariable('Path', 'User')
+    if ($terminalPrefix -notin ($terminalUserPath -split ';')) {
+        [Environment]::SetEnvironmentVariable('Path', (($terminalUserPath.TrimEnd(';') + ';' + $terminalPrefix).TrimStart(';')), 'User')
+    }
+    $env:Path = $env:Path + ';' + $terminalPrefix
+}
+Write-Host 'Ready. Type radiotedu in CMD or PowerShell to open the player.' -ForegroundColor Green
+Write-Host 'If an older terminal does not find it, open a new terminal window.'
+if (-not (Get-Command mpv -ErrorAction SilentlyContinue) -and -not (Get-Command ffplay -ErrorAction SilentlyContinue)) {
+    Write-Host 'Audio needs mpv or ffplay. The application can offer a player download; you can also install an audio engine yourself.'
+}
+Write-Host 'Optional account pairing: radiotedu login'

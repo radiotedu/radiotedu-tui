@@ -2,9 +2,38 @@ const {loadAuth, saveAuth, clearAuth} = require('./store');
 const {cleanEmail} = require('./typed-input');
 const {version} = require('../package.json');
 
-const API_BASE = (process.env.RADIOTEDU_API_BASE || 'https://radiotedu.com/social/api/v1').replace(/\/$/, '');
+function validateApiBase(rawValue, fallback) {
+  const candidate = String(rawValue || fallback).trim().replace(/\/$/, '');
+  const parsed = new URL(candidate);
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase());
+  if (parsed.protocol === 'https:') return candidate;
+  if (parsed.protocol === 'http:' && isLoopback) return candidate;
+  throw new Error('RADIOTEDU_API_BASE must use HTTPS (HTTP is only allowed for localhost).');
+}
+
+function validateVerificationUrl(value) {
+  let parsed;
+  try {
+    parsed = new URL(String(value || '').trim());
+  } catch {
+    throw new Error('Device verification URL is invalid.');
+  }
+  const apiHost = new URL(API_BASE).hostname.toLowerCase();
+  const isLocalApi = ['localhost', '127.0.0.1', '[::1]'].includes(apiHost);
+  const allowedHost = parsed.hostname.toLowerCase() === 'radiotedu.com' || (isLocalApi && parsed.hostname.toLowerCase() === apiHost);
+  if (!allowedHost) throw new Error('Device verification URL has an unexpected host.');
+  if (parsed.protocol !== 'https:' && !(isLocalApi && parsed.protocol === 'http:')) {
+    throw new Error('Device verification URL must use HTTPS.');
+  }
+  if (!parsed.pathname.startsWith('/device')) {
+    throw new Error('Device verification URL has an unexpected path.');
+  }
+  return parsed.toString();
+}
+
+const API_BASE = validateApiBase(process.env.RADIOTEDU_API_BASE, 'https://radiotedu.com/social/api/v1');
 // E-mail and password sign-in lives here; the sessions it issues can only be renewed and ended here.
-const NATIVE_API_BASE = (process.env.RADIOTEDU_API_BASE || 'https://radiotedu.com/jukebox/api/v1').replace(/\/$/, '');
+const NATIVE_API_BASE = validateApiBase(process.env.RADIOTEDU_API_BASE, 'https://radiotedu.com/jukebox/api/v1');
 const REQUEST_TIMEOUT_MS = 20_000;
 // These calls start a session: they must not send, renew or delete the one already saved.
 const SESSIONLESS = /^\/auth\/(login|device\/|erp-link\/login\/)/;
@@ -146,7 +175,7 @@ async function initDeviceAuth() {
   return {
     deviceToken: session.device_token,
     userCode: session.user_code,
-    verificationUrl: session.verification_url || `https://radiotedu.com/device?code=${session.user_code}`,
+    verificationUrl: validateVerificationUrl(session.verification_url || `https://radiotedu.com/device?code=${encodeURIComponent(session.user_code)}`),
     expiresIn: session.expires_in || 600,
     interval: session.interval || 2,
   };
@@ -172,4 +201,4 @@ async function pollDeviceAuth(deviceToken) {
   return session;
 }
 
-module.exports = {API_BASE, request, login, me, gamificationHome, startListening, heartbeatListening, logout, startErpLogin, validateAuthorizationUrl, exchangeErpCode, initDeviceAuth, pollDeviceAuth, startStudySession, heartbeatStudySession, finishStudySession};
+module.exports = {API_BASE, validateApiBase, validateVerificationUrl, request, login, me, gamificationHome, startListening, heartbeatListening, logout, startErpLogin, validateAuthorizationUrl, exchangeErpCode, initDeviceAuth, pollDeviceAuth, startStudySession, heartbeatStudySession, finishStudySession};

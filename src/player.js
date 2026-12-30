@@ -1,7 +1,32 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const crypto = require('node:crypto');
 const {spawn, spawnSync} = require('node:child_process');
+
+const PORTABLE_FFPLAY_ZIP_SHA256 = 'e82455328037d80c80353240d41f5ed7fa6a32f61f4ec028f83c9401d63552e3';
+const PORTABLE_FFPLAY_EXE_SHA256 = '39a9ba4f207fe9eecfb094e632998c29e1da88a5d5d23d0b8b71a357a7c47eb5';
+const ALLOWED_PLAYER_BINARIES = new Set(['mpv', 'mpv.com', 'mpv.exe', 'ffplay', 'ffplay.exe', 'vlc', 'vlc.exe']);
+
+function verifyFileSha256(filePath, expectedHex) {
+  if (!expectedHex || !/^[a-f0-9]{64}$/i.test(expectedHex)) return false;
+  try {
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+    return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(expectedHex, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function validatePlayerCommand(configured) {
+  if (configured === undefined || configured === null || configured === '') return null;
+  const trimmed = String(configured).trim();
+  const base = path.basename(trimmed).toLowerCase();
+  if (!ALLOWED_PLAYER_BINARIES.has(base)) {
+    throw new Error(`Unsupported audio player binary: ${base}. Allowed: mpv, ffplay, vlc.`);
+  }
+  return trimmed;
+}
 
 function probeArgs(command) {
   const lower = String(command || '').toLowerCase();
@@ -77,7 +102,7 @@ function getWindowsCandidatePaths() {
 }
 
 function findPlayer(configured = process.env.RADIOTEDU_PLAYER) {
-  if (configured) return configured;
+  if (configured) return validatePlayerCommand(configured);
   if (process.platform === 'win32') {
     for (const name of ['mpv.com', 'mpv', 'ffplay', 'vlc']) {
       try {
@@ -104,14 +129,21 @@ function findPlayer(configured = process.env.RADIOTEDU_PLAYER) {
 }
 
 function playerArguments(command, url, title, volume = 80) {
+  const parsedUrl = new URL(String(url || '').trim());
+  if (!['https:', 'http:'].includes(parsedUrl.protocol)) {
+    throw new Error('Stream URL must use http or https.');
+  }
+  const safeUrl = parsedUrl.toString();
+  const safeTitle = String(title || 'RadioTEDU').replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim() || 'RadioTEDU';
+  const safeVolume = Math.max(0, Math.min(100, Math.round(Number(volume) || 80)));
   const lower = String(command || '').toLowerCase();
   if (lower.includes('ffplay')) {
-    return ['-nodisp', '-vn', '-hide_banner', '-loglevel', 'error', '-volume', String(volume), url];
+    return ['-nodisp', '-vn', '-hide_banner', '-loglevel', 'error', '-volume', String(safeVolume), safeUrl];
   }
   if (lower.includes('vlc')) {
-    return ['-I', 'dummy', '--no-video', url];
+    return ['-I', 'dummy', '--no-video', safeUrl];
   }
-  return ['--no-video', '--force-window=no', '--input-terminal=yes', `--title=RadioTEDU - ${title}`, `--volume=${volume}`, url];
+  return ['--no-video', '--force-window=no', '--input-terminal=yes', `--title=RadioTEDU - ${safeTitle}`, `--volume=${safeVolume}`, safeUrl];
 }
 
 function downloadPortablePlayer(onProgress) {
@@ -125,32 +157,34 @@ function downloadPortablePlayer(onProgress) {
     } catch {}
   }
 
+  const dlHttpsScript = `
+const https = require('node:https');
+const fs = require('node:fs');
+
+function download(urlStr, dest, redirectsLeft, cb) {
+  let parsed;
   try {
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, {recursive: true});
-    }
-
-    // Try fast zip download and extraction first (~38MB vs 104MB raw exe)
-    const tempZip = path.join(targetDir, `ffplay_${Date.now()}.zip`);
-    const dlZipScript = `
-const https = require('https');
-const http = require('http');
-const fs = require('fs');
-
-function download(url, dest, cb) {
-  const mod = url.startsWith('https:') ? https : http;
-  mod.get(url, (res) => {
+    parsed = new URL(urlStr);
+  } catch (err) {
+    return cb(err);
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'radiotedu.com') {
+    return cb(new Error('Disallowed download URL'));
+  }
+  https.get(parsed, (res) => {
     if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-      return download(res.headers.location, dest, cb);
+      res.resume();
+      if (redirectsLeft <= 0) return cb(new Error('Too many redirects'));
+      const nextUrl = new URL(res.headers.location, parsed).toString();
+      return download(nextUrl, dest, redirectsLeft - 1, cb);
     }
     if (res.statusCode !== 200) {
+      res.resume();
       return cb(new Error('HTTP ' + res.statusCode));
     }
-    const file = fs.createWriteStream(dest);
+    const file = fs.createWriteStream(dest, { mode: 0o600 });
     res.pipe(file);
-    file.on('finish', () => {
-      file.close(() => cb(null));
-    });
+    file.on('finish', () => file.close(() => cb(null)));
     file.on('error', (err) => {
       try { fs.unlinkSync(dest); } catch {}
       cb(err);
@@ -158,73 +192,75 @@ function download(url, dest, cb) {
   }).on('error', cb);
 }
 
-download('https://radiotedu.com/tui/tools/ffplay.zip', process.argv[1], (err) => {
+download(process.argv[1], process.argv[2], 3, (err) => {
   if (err) process.exit(1);
   process.exit(0);
 });
 `;
+
+  const findExtractedExe = (dir, depth = 0) => {
+    if (depth > 3) return null;
+    try {
+      for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+        const full = path.join(dir, entry.name);
+        if (entry.isFile() && entry.name.toLowerCase() === 'ffplay.exe') return full;
+        if (entry.isDirectory()) {
+          const found = findExtractedExe(full, depth + 1);
+          if (found) return found;
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  try {
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, {recursive: true, mode: 0o700});
+    }
+
+    // Try verified zip download and isolated extraction first (~38MB vs 104MB raw exe)
+    const stamp = `${process.pid}_${Date.now()}`;
+    const tempZip = path.join(targetDir, `ffplay_${stamp}.zip`);
+    const extractDir = path.join(targetDir, `extract_${stamp}`);
     onProgress?.('Ses hazırlanıyor (hızlı paket: 38 MB)...');
-    const zipRes = spawnSync(process.execPath, ['-e', dlZipScript, tempZip], {
+    const zipRes = spawnSync(process.execPath, ['-e', dlHttpsScript, 'https://radiotedu.com/tui/tools/ffplay.zip', tempZip], {
       windowsHide: true,
       timeout: 120000,
     });
-    if (zipRes.status === 0 && fs.existsSync(tempZip) && fs.statSync(tempZip).size > 5000000) {
+    if (zipRes.status === 0 && verifyFileSha256(tempZip, PORTABLE_FFPLAY_ZIP_SHA256)) {
       onProgress?.('Ses paketi açılıyor...');
       try {
+        fs.mkdirSync(extractDir, {recursive: true, mode: 0o700});
         spawnSync('powershell.exe', [
           '-NoProfile', '-NonInteractive', '-Command',
-          `Expand-Archive -LiteralPath '${tempZip.replace(/'/g, "''")}' -DestinationPath '${targetDir.replace(/'/g, "''")}' -Force`
-        ], {windowsHide: true, timeout: 30000});
-      } catch {}
-      try { fs.unlinkSync(tempZip); } catch {}
-      if (fs.existsSync(targetExe) && fs.statSync(targetExe).size > 10000000) {
-        onProgress?.('Ses hazır!');
-        return targetExe;
+          'Expand-Archive -LiteralPath $env:RT_ZIP -DestinationPath $env:RT_DEST -Force',
+        ], {
+          windowsHide: true,
+          timeout: 30000,
+          env: {...process.env, RT_ZIP: tempZip, RT_DEST: extractDir},
+        });
+        const extractedExe = findExtractedExe(extractDir);
+        if (extractedExe && verifyFileSha256(extractedExe, PORTABLE_FFPLAY_EXE_SHA256)) {
+          fs.renameSync(extractedExe, targetExe);
+          onProgress?.('Ses hazır!');
+          return targetExe;
+        }
+      } catch {} finally {
+        try { fs.unlinkSync(tempZip); } catch {}
+        try { fs.rmSync(extractDir, {recursive: true, force: true}); } catch {}
       }
     }
-    if (fs.existsSync(tempZip)) {
-      try { fs.unlinkSync(tempZip); } catch {}
-    }
+    try { fs.unlinkSync(tempZip); } catch {}
+    try { fs.rmSync(extractDir, {recursive: true, force: true}); } catch {}
 
-    // Fallback: direct exe download if zip extraction failed
-    const tempExe = path.join(targetDir, `ffplay_${Date.now()}.tmp`);
-    const dlExeScript = `
-const https = require('https');
-const http = require('http');
-const fs = require('fs');
-
-function download(url, dest, cb) {
-  const mod = url.startsWith('https:') ? https : http;
-  mod.get(url, (res) => {
-    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-      return download(res.headers.location, dest, cb);
-    }
-    if (res.statusCode !== 200) {
-      return cb(new Error('HTTP ' + res.statusCode));
-    }
-    const file = fs.createWriteStream(dest);
-    res.pipe(file);
-    file.on('finish', () => {
-      file.close(() => cb(null));
-    });
-    file.on('error', (err) => {
-      try { fs.unlinkSync(dest); } catch {}
-      cb(err);
-    });
-  }).on('error', cb);
-}
-
-download('https://radiotedu.com/tui/tools/ffplay.exe', process.argv[1], (err) => {
-  if (err) process.exit(1);
-  process.exit(0);
-});
-`;
+    // Fallback: verified direct exe download if zip extraction failed
+    const tempExe = path.join(targetDir, `ffplay_${stamp}.tmp`);
     onProgress?.('Ses hazırlanıyor...');
-    const exeRes = spawnSync(process.execPath, ['-e', dlExeScript, tempExe], {
+    const exeRes = spawnSync(process.execPath, ['-e', dlHttpsScript, 'https://radiotedu.com/tui/tools/ffplay.exe', tempExe], {
       windowsHide: true,
       timeout: 180000,
     });
-    if (exeRes.status === 0 && fs.existsSync(tempExe) && fs.statSync(tempExe).size > 10000000) {
+    if (exeRes.status === 0 && verifyFileSha256(tempExe, PORTABLE_FFPLAY_EXE_SHA256)) {
       if (fs.existsSync(targetExe)) {
         try { fs.unlinkSync(targetExe); } catch {}
       }
@@ -232,9 +268,7 @@ download('https://radiotedu.com/tui/tools/ffplay.exe', process.argv[1], (err) =>
       onProgress?.('Ses hazır!');
       return targetExe;
     }
-    if (fs.existsSync(tempExe)) {
-      try { fs.unlinkSync(tempExe); } catch {}
-    }
+    try { fs.unlinkSync(tempExe); } catch {}
   } catch {}
   return null;
 }
@@ -361,6 +395,17 @@ class Player {
   get name() { return this.command ? this.command.replace(/^.*[\\/]/, '') : null; }
 }
 
-module.exports = {Player, findPlayer, playerArguments, probeArgs, getWindowsCandidatePaths, downloadPortablePlayer};
+module.exports = {
+  PORTABLE_FFPLAY_ZIP_SHA256,
+  PORTABLE_FFPLAY_EXE_SHA256,
+  verifyFileSha256,
+  validatePlayerCommand,
+  Player,
+  findPlayer,
+  playerArguments,
+  probeArgs,
+  getWindowsCandidatePaths,
+  downloadPortablePlayer,
+};
 
 

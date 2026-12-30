@@ -23,8 +23,16 @@ function readJson(name, fallback = {}) {
 function writeJson(name, value) {
   fs.mkdirSync(dataDir(), {recursive: true, mode: 0o700});
   const target = filePath(name);
-  fs.writeFileSync(target, `${JSON.stringify(value, null, 2)}\n`, {mode: 0o600});
-  try { fs.chmodSync(target, 0o600); } catch {}
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, {mode: 0o600});
+    try { fs.chmodSync(tmp, 0o600); } catch {}
+    fs.renameSync(tmp, target);
+    try { fs.chmodSync(target, 0o600); } catch {}
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw err;
+  }
 }
 
 function loadAuth() { return readJson('auth.json', null); }

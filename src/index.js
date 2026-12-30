@@ -29,6 +29,7 @@ function extractErpCode(callbackOrCode) {
 const {Player, downloadPortablePlayer} = require('./player');
 const {ListeningGold} = require('./gold');
 const {runTui} = require('./tui');
+const {clean} = require('./layout');
 const {cleanEmail, isEmail, friendlyError} = require('./typed-input');
 const {version} = require('../package.json');
 
@@ -63,18 +64,22 @@ function secretPrompt(question) {
 function openExternal(url) {
   return new Promise((resolve) => {
     try {
-      if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
+      const raw = typeof url === 'string' ? url.trim() : '';
+      if (!/^https:\/\//i.test(raw) || /[\x00-\x1f\x7f]/.test(raw)) {
         return resolve();
       }
-      const parsed = new URL(url.trim());
-      if (!['http:', 'https:'].includes(parsed.protocol)) {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:') {
         return resolve();
       }
       const safeUrl = parsed.toString();
       if (process.platform === 'win32') {
         execFile('rundll32', ['url.dll,FileProtocolHandler', safeUrl], (err) => {
           if (err) {
-            execFile('cmd.exe', ['/c', 'start', '""', safeUrl], () => resolve());
+            execFile('powershell.exe', [
+              '-NoProfile', '-NonInteractive', '-Command',
+              'Start-Process -FilePath $env:RT_OPEN_URL',
+            ], {env: {...process.env, RT_OPEN_URL: safeUrl}, windowsHide: true}, () => resolve());
           } else {
             resolve();
           }
@@ -93,8 +98,8 @@ function openExternal(url) {
 async function deviceLogin() {
   const initData = await initDeviceAuth();
   const deadline = Date.now() + initData.expiresIn * 1000;
-  console.log(`\n! Onay kodun: \x1b[1;32m${initData.userCode}\x1b[0m`);
-  console.log(`! Onay sayfası tarayıcında açılıyor: \x1b[36m${initData.verificationUrl}\x1b[0m`);
+  console.log(`\n! Onay kodun: \x1b[1;32m${clean(initData.userCode)}\x1b[0m`);
+  console.log(`! Onay sayfası tarayıcında açılıyor: \x1b[36m${clean(initData.verificationUrl)}\x1b[0m`);
   console.log('Sayfa açılmazsa radiotedu.com/device adresine girip kodu yaz.\n');
   openExternal(initData.verificationUrl);
   process.stdout.write('⏳ Tarayıcıda onay bekleniyor (iptal için Ctrl+C)...');
@@ -109,7 +114,7 @@ async function deviceLogin() {
       continue;
     }
     if (poll?.status === 'approved') {
-      console.log(`\n✅ Giriş yapıldı: ${poll.user?.display_name || poll.user?.email || 'RadioTEDU kullanıcısı'}`);
+      console.log(`\n✅ Giriş yapıldı: ${clean(poll.user?.display_name || poll.user?.email || 'RadioTEDU kullanıcısı')}`);
       return poll.user;
     }
     if (poll?.status === 'denied') throw new Error('Giriş isteği tarayıcıda reddedildi.');
@@ -154,7 +159,7 @@ async function commandLogin(args) {
     try {
       const user = await exchangeErpCode(code, pkce.verifier);
       clearPendingErpLoginPkce(pkce.verifier);
-      console.log(`Signed in as ${user.display_name || 'RadioTEDU user'}.`);
+      console.log(`Signed in as ${clean(user.display_name || 'RadioTEDU user')}.`);
       return user;
     } catch (err) {
       clearPendingErpLoginPkce(pkce.verifier);
@@ -179,7 +184,7 @@ async function commandLogin(args) {
   const password = await secretPrompt('Şifre: ');
   if (!password) throw new Error('Giriş iptal edildi: şifre yazılmadı.');
   const user = await login(email, password);
-  console.log(`Signed in as ${user?.display_name || user?.email || 'RadioTEDU user'}.`);
+  console.log(`Signed in as ${clean(user?.display_name || user?.email || 'RadioTEDU user')}.`);
   return user;
 }
 
@@ -214,7 +219,7 @@ async function commandPlay(args) {
   let stopped = false;
   const update = async () => {
     const metadata = await readIcecastMetadata(url);
-    if (metadata.title) process.stdout.write(`\r${station.name} — ${metadata.title}                                      `);
+    if (metadata.title) process.stdout.write(`\r${clean(station.name)} — ${clean(metadata.title)}                                      `);
   };
   await update();
   const timer = setInterval(update, 30000);

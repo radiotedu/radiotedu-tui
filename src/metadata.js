@@ -5,7 +5,7 @@ async function readIcecastMetadata(url, timeoutMs = 8000) {
     const response = await fetch(url, {headers: {'Icy-Metadata': '1'}, signal: controller.signal});
     const fallback = response.headers.get('icy-name') || null;
     const metaint = Number(response.headers.get('icy-metaint') || 0);
-    if (!response.body || !metaint) return {title: null, station: fallback};
+    if (!response.body || !Number.isInteger(metaint) || metaint < 1024 || metaint > 262144) return {title: null, station: fallback};
     const reader = response.body.getReader();
     let buffer = Buffer.alloc(0);
     let audioRemaining = metaint;

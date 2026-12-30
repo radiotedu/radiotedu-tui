@@ -2,6 +2,17 @@
 
 Tüm önemli değişiklikler bu dosyada tutulur. Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), sürümleme: SemVer.
 
+## [1.4.7] — 2026-12-30
+
+### Security
+- Taşınabilir `ffplay` indiricisine sabitlenmiş SHA-256 doğrulaması (`ffplay.zip` ve `ffplay.exe`), yalnızca HTTPS + aynı host + en fazla 3 yönlendirme kuralı ve ortam değişkenli izole ZIP açma eklendi.
+- `openExternal()` yalnızca `https://` açacak şekilde daraltıldı; Windows yedek yolundaki `cmd.exe /c start` kaldırıldı.
+- `RADIOTEDU_API_BASE` için uzak düz `http://` ve `initDeviceAuth()` içindeki `verification_url` için beklenmeyen host/path reddi eklendi.
+- `--player` / `RADIOTEDU_PLAYER` yalnızca `mpv`, `ffplay`, `vlc` çalıştırılabilir adlarıyla sınırlandırıldı; `playerArguments()` URL ve başlık doğrulaması eklendi.
+- Düz CLI çıktıları `clean()` ile ANSI/kontrol karakterlerine karşı temizlendi; `readIcecastMetadata()` içine `icy-metaint` (`1024..262144`) sınırı ve `store.js` içine atomik `tmp + rename` yazma eklendi.
+- GitHub deposundaki `install.ps1` ve `install.sh` dosyaları `--ignore-scripts` ve GitHub `commits/main` doğrulamalı sürümlerle eşitlendi.
+- CI workflow içine `permissions: contents: read` eklendi ve yerel Pomodoro Gold artışı kaldırıldı.
+
 ## [1.4.6] — 2026-12-30
 
 ### Changed
