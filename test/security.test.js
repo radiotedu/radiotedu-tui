@@ -19,7 +19,7 @@ const {
 } = require('../src/player');
 const {validateApiBase, validateVerificationUrl} = require('../src/api');
 const {readIcecastMetadata} = require('../src/metadata');
-const {saveAuth, loadAuth, clearAuth} = require('../src/store');
+const {dataDir, saveAuth, loadAuth, clearAuth} = require('../src/store');
 
 test.after(() => fs.rmSync(tempRoot, {recursive: true, force: true}));
 
@@ -38,7 +38,8 @@ test('verifyFileSha256 verifies exact SHA-256 and rejects mismatches', () => {
 
 test('validatePlayerCommand allows only supported audio player binaries', () => {
   assert.equal(validatePlayerCommand('mpv'), 'mpv');
-  assert.equal(validatePlayerCommand('C:\\Tools\\ffplay.exe'), 'C:\\Tools\\ffplay.exe');
+  const samplePlayer = path.join(tempRoot, 'ffplay.exe');
+  assert.equal(validatePlayerCommand(samplePlayer), samplePlayer);
   assert.equal(validatePlayerCommand('/usr/bin/vlc'), '/usr/bin/vlc');
   assert.throws(() => validatePlayerCommand('cmd.exe'), /Unsupported audio player/);
   assert.throws(() => validatePlayerCommand('powershell.exe'), /Unsupported audio player/);
@@ -102,7 +103,7 @@ test('readIcecastMetadata ignores oversized icy-metaint headers safely', async (
 test('store atomic write round-trips auth safely without leftover tmp files', () => {
   saveAuth({access_token: 'tok-1', refresh_token: 'ref-1', user: {id: 'u-1'}});
   assert.deepEqual(loadAuth(), {access_token: 'tok-1', refresh_token: 'ref-1', user: {id: 'u-1'}});
-  const files = fs.readdirSync(path.join(tempRoot, 'RadioTEDU'));
+  const files = fs.readdirSync(dataDir());
   assert.ok(!files.some(f => f.endsWith('.tmp')));
   clearAuth();
   assert.equal(loadAuth(), null);
