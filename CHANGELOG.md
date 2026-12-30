@@ -2,6 +2,15 @@
 
 Tüm önemli değişiklikler bu dosyada tutulur. Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), sürümleme: SemVer.
 
+## [1.4.6] — 2026-12-30
+
+### Changed
+- Varsayılan terminal arayüzü sade 4 sekmeli `src/layout.js` tasarımına geçirildi (`1 Stations`, `2 Audio`, `3 Focus`, `4 Account`).
+- Alt oynatıcı çubuğuna çalma sırasında hareket eden minimal canlı waveform eklendi (`▁▂▃▄▅▆▇`).
+- `/` arama, `*` favori, `G` favoriler, `Z` uyku zamanlayıcısı, `T` odak sayacı ve `?` yardım rehberi kısayolları ile tam fare desteği (`mouseAction`) etkinleştirildi.
+- `choice` penceresindeki eski 3. seçenek (`TEDU / ERP code`) temizlendi; tarayıcı onayı (`device_poll`) penceresine tıklanabilir `[R] New code` düğmesi eklendi.
+- Kimlik doğrulama, PKCE, oturum saklama ve API güvenlik davranışı değişmeden korundu.
+
 ## [1.4.5] — 2026-12-27
 
 ### Fixed

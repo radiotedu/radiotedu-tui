@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {buildFrame, mouseAction, width, clean} = require('../src/layout');
+const {buildFrame, mouseAction, waveformBar, width, clean} = require('../src/layout');
 const {listStations} = require('../src/stations');
 const state = {stations: listStations(), selected: 8, quality: 'normal', volume: 80};
 
@@ -42,5 +42,22 @@ test('credential view masks passwords and modal choices retain hit targets', () 
   assert.ok(!frame.lines.join('').includes(secret));
   assert.ok(frame.hits.some(hit => hit.key === 'enter'));
   const choices = buildFrame({...state, modal: {type: 'choice'}}, {columns: 60, rows: 24});
-  assert.deepEqual(choices.hits.slice(4, 7).map(hit => hit.key), ['1', '2', '3']);
+  assert.deepEqual(choices.hits.slice(4, 6).map(hit => hit.key), ['1', '2']);
+});
+
+test('minimal live waveform animates when playing and keeps exact frame width', () => {
+  const waveIdle = waveformBar(0, false, 12);
+  const waveA = waveformBar(1, true, 12);
+  const waveB = waveformBar(4, true, 12);
+  assert.equal(waveIdle, '▁'.repeat(12));
+  assert.notEqual(waveA, waveIdle);
+  assert.notEqual(waveA, waveB);
+  for (const columns of [20, 40, 60, 80, 100, 140]) {
+    const cols = Math.max(1, columns - 1);
+    const frame = buildFrame({...state, active: state.stations[0], paused: false, tick: 3}, {columns, rows: 24});
+    assert.ok(frame.lines.every(line => width(line) === cols));
+    if (cols >= 48) {
+      assert.ok(frame.lines.join('').includes(waveformBar(3, true, cols >= 80 ? 14 : 10)));
+    }
+  }
 });

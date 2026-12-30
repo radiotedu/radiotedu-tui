@@ -3,7 +3,20 @@ const {visibleStations} = require('./listening');
 
 const RESET = '\x1b[0m';
 const palette = {brand: '\x1b[1;38;2;244;128;140m', text: '\x1b[38;2;237;233;225m', muted: '\x1b[38;2;143;148;158m', rule: '\x1b[38;2;65;69;79m', selected: '\x1b[48;2;52;34;42m\x1b[1;38;2;255;237;227m'};
+const WAVE_GLYPHS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
 const segments = new Intl.Segmenter('en', {granularity: 'grapheme'});
+
+function waveformBar(tick = 0, playing = false, barWidth = 12) {
+  const count = Math.max(4, Math.min(20, barWidth));
+  if (!playing) return '▁'.repeat(count);
+  let out = '';
+  for (let i = 0; i < count; i++) {
+    const wave = Math.sin(tick * 0.55 + i * 0.75) * 0.45 + Math.cos(tick * 0.31 - i * 0.48) * 0.3 + 0.5;
+    const idx = Math.max(0, Math.min(WAVE_GLYPHS.length - 1, Math.round(wave * (WAVE_GLYPHS.length - 1))));
+    out += WAVE_GLYPHS[idx];
+  }
+  return out;
+}
 
 // Network metadata and account labels must never inject terminal control sequences.
 function clean(value) {
@@ -92,7 +105,7 @@ function buildFrame(state, {columns = 100, rows = 30} = {}) {
     } else {
       add(' SIGN IN / CONNECTION', 'brand');
       if (modal.type === 'choice') {
-        buttons([['[1] Open browser sign-in', '1'], ['[2] Email and password', '2'], ['[3] TEDU / ERP code', '3']]);
+        buttons([['[1] Open browser sign-in', '1'], ['[2] Email and password', '2']]);
       } else if (modal.type === 'creds') {
         add(`${modal.field === 'email' ? '>' : ' '} Email: ${modal.email || ''}`);
         add(`${modal.field === 'password' ? '>' : ' '} Password: ${'*'.repeat(Math.min(40, modal.password?.length || 0))}`);
@@ -100,7 +113,7 @@ function buildFrame(state, {columns = 100, rows = 30} = {}) {
       } else if (modal.type === 'device_poll') {
         add(modal.url || 'https://radiotedu.com/device');
         add(` Approval code: ${modal.userCode || 'Waiting...'}`, 'brand');
-        buttons([['[O] Open browser', 'o']]);
+        buttons([['[O] Open browser', 'o'], ['[R] New code', 'r']]);
       } else if (modal.type === 'pair') {
         add(' radiotedu.com/erp/device');
         add(` Code: ${modal.code || ''}`, 'brand');
@@ -165,7 +178,17 @@ function buildFrame(state, {columns = 100, rows = 30} = {}) {
     }
     while (lines.length < height - footerRows) add();
     add('─'.repeat(cols), 'rule');
-    add(` ${name}`, 'brand');
+    if (cols >= 48) {
+      const waveLen = cols >= 80 ? 14 : 10;
+      const wave = waveformBar(state.tick || 0, Boolean(playing), waveLen);
+      const nameBudget = Math.max(1, cols - waveLen - 3);
+      add(fit(` ${name}`, nameBudget) + '  ' + wave + ' ', 'brand');
+      if (!playing && lines.length <= height) {
+        lines[lines.length - 1] = lines[lines.length - 1].replace(wave, palette.muted + wave + palette.brand);
+      }
+    } else {
+      add(` ${name}`, 'brand');
+    }
     add(` ${state.metadata || detail}`);
     add(` ${state.sleepDeadline ? `Sleep ${Math.max(0, Math.ceil((state.sleepDeadline - Date.now()) / 60000))}m · ` : ''}${state.status || `${detail} / Volume ${state.volume ?? 80}%`}`, 'muted');
     buttons(footerButtons);
@@ -179,4 +202,4 @@ function mouseAction(frame, event) {
   return frame.hits.find(hit => hit.y === event.y && event.x >= hit.x && event.x <= hit.endX) || null;
 }
 
-module.exports = {buildFrame, mouseAction, clean, width, fit};
+module.exports = {buildFrame, mouseAction, waveformBar, clean, width, fit};

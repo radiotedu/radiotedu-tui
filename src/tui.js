@@ -1,6 +1,8 @@
 const {StringDecoder} = require('node:string_decoder');
 const {cleanEmail, isEmail, friendlyError} = require('./typed-input');
 const {version} = require('../package.json');
+const {buildFrame, mouseAction} = require('./layout');
+const {moveSelection, initialFavorites, toggleFavorite, cycleSleep, consumeSleep} = require('./listening');
 const readline = require('node:readline');
 
 const ESC = '\x1b[';
@@ -245,355 +247,11 @@ function renderModalLines(modal, totalCols, maxRows) {
 let vizTick = 0;
 
 function draw(state) {
-  const totalCols = Math.max(96, Math.min(130, (process.stdout.columns || 100) - 2));
-  const lines = [];
-
-  const accountLabel = state.account?.label || 'Guest';
-  const isGuest = accountLabel === 'Guest';
-  const goldVal = state.account?.gold;
-  const goldText = Number.isInteger(goldVal) ? `  ${C.gold}${C.bold}◆ ${goldVal} Gold${C.reset}` : '';
-  const pomo = state.pomodoro;
-  const pomoMins = pomo ? Math.floor(pomo.secondsLeft / 60) : 0;
-  const pomoSecs = pomo ? pomo.secondsLeft % 60 : 0;
-  const pomoPhaseIcon = pomo?.phase === 'focus' ? '🎯' : '☕';
-  const studyText = pomo?.running
-    ? `  ${C.cyan}⏱ ${pomoPhaseIcon} ${String(pomoMins).padStart(2, '0')}:${String(pomoSecs).padStart(2, '0')}${C.reset}`
-    : (state.studyMinutes !== null ? `  ${C.cyan}⏱ ${Math.floor(state.studyMinutes)}m${C.reset}` : '');
-  const activeTab = state.activeTab || 1;
-  const volume = state.volume ?? 80;
-
-  // ---------------------------------------------------------
-  // 1. TOP APP BAR & OPENCODE-STYLE TAB CAPSULES
-  // ---------------------------------------------------------
-  const tabPill = (num, name, tabIdx) => {
-    return activeTab === tabIdx
-      ? `${C.bgTabActive} ${num}: ${name} ${C.reset}`
-      : `${C.bgTabInactive} ${num}: ${name} ${C.reset}`;
-  };
-
-  const tabsBar = `${tabPill('1', 'STATIONS', 1)}  ${tabPill('2', 'EQUALIZER', 2)}  ${tabPill('3', 'FOCUS', 3)}  ${tabPill('4', 'ACCOUNT', 4)}`;
-  const userBar = isGuest
-    ? `${C.darkGray}👤 Guest (${C.white}Press 'L' to Login${C.darkGray})${C.reset} `
-    : `${C.spotifyGreen}● ${C.white}${C.bold}${accountLabel}${C.reset}${goldText}${studyText} `;
-
-  const headerTitle = ` 📻 ${C.bold}${C.white}RADIOTEDU${C.reset} ${C.red}//${C.reset} ${C.gray}STUDIO CONSOLE${C.reset} `;
-  const headerRight = `${C.darkGray}v${version} ─╮${C.reset}`;
-  const fillHeader = Math.max(0, totalCols - stripAnsi(headerTitle).length - stripAnsi(headerRight).length - 2);
-
-  lines.push(`${C.slateBorder}╭─${C.reset}${headerTitle}${C.slateBorder}${'─'.repeat(fillHeader)}${C.reset}${headerRight}`);
-
-  
-  const headerContent = `  ${tabsBar}${' '.repeat(Math.max(2, totalCols - stripAnsi(tabsBar).length - stripAnsi(userBar).length - 4))}${userBar}`;
-  lines.push(`${C.slateBorder}│${C.reset}${padVisible(headerContent, totalCols)}${C.slateBorder}│${C.reset}`);
-  lines.push(`${C.slateBorder}╰${'─'.repeat(totalCols)}╯${C.reset}`);
-
-  // ---------------------------------------------------------
-  // 2. MAIN WORKSPACE PANELS
-  // ---------------------------------------------------------
-  const leftW = 50;
-  const rightW = totalCols - leftW - 3;
-  const numStations = state.stations.length;
-  const maxWorkspaceRows = Math.max(numStations + 2, 12);
-
-  if (state.modal) {
-    const modalLines = renderModalLines(state.modal, totalCols, maxWorkspaceRows);
-    lines.push(...modalLines);
-  } else if (activeTab === 1) {
-    // TAB 1: STUDIO DASHBOARD (Left: Stations Table, Right: Telemetry & Equalizer)
-    const leftHeader = `╭─ STATIONS (${numStations}) ${'─'.repeat(Math.max(0, leftW - 17))}╮`;
-    const rightHeader = `╭─ AUDIO SPECTRUM & BROADCAST TELEMETRY ${'─'.repeat(Math.max(0, rightW - 41))}╮`;
-    lines.push(`${C.slateBorder}${leftHeader}${C.reset} ${C.slateBorder}${rightHeader}${C.reset}`);
-
-    // Table Sub-header for Stations Pane
-    const tableHead = `  ${C.darkGray}STATION             GENRE           FORMAT${C.reset}`;
-    const headFiller = '─'.repeat(rightW - 4);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(tableHead, leftW)}${C.slateBorder}│${C.reset} ${C.slateBorder}│${C.reset}${padVisible(`  ${C.darkGray}${headFiller}${C.reset}`, rightW)}${C.slateBorder}│${C.reset}`);
-
-    const isPlayingAudio = state.active && !state.paused;
-
-    // 6-Row Studio Spectrum Analyzer with dB Scale
-    const spectrumBands = Math.max(10, Math.floor((rightW - 12) / 2));
-    const spectrumRows = generateStudioSpectrum(vizTick, spectrumBands, 6, isPlayingAudio);
-
-    const maxRows = Math.max(numStations, 10);
-
-    for (let r = 0; r < maxRows; r++) {
-      // LEFT PANE: Stations Table Row
-      let leftContent = '';
-      if (r < numStations) {
-        const station = state.stations[r];
-        const isSelected = r === state.selected;
-        const isCurrentActive = state.active?.id === station.id;
-        const isPlaying = isCurrentActive && !state.paused;
-        const isPaused = isCurrentActive && state.paused;
-
-        const cursor = isSelected ? `${C.spotifyGreen}${C.bold}›${C.reset}` : ' ';
-        const playIcon = isPlaying ? `${C.spotifyGreen}▶${C.reset}` : isPaused ? `${C.yellow}⏸${C.reset}` : ' ';
-        const dot = `${stationColor(station.id)}●${C.reset}`;
-        const nameText = isSelected
-          ? `${C.bold}${C.white}${station.name.slice(0, 18).padEnd(18)}${C.reset}`
-          : `${station.name.slice(0, 18).padEnd(18)}`;
-        const genre = `${C.gray}${stationGenre(station.id).slice(0, 15).padEnd(15)}${C.reset}`;
-        const fmtBadge = station.qualities.includes('flac')
-          ? `${C.gold}[FLAC]${C.reset}`
-          : `${C.darkGray}[AAC]${C.reset} `;
-
-        const rowContent = ` ${cursor} ${playIcon} ${dot} ${nameText} ${genre} ${fmtBadge}`;
-        leftContent = isSelected
-          ? `${C.bgActiveRow}${padVisible(rowContent, leftW)}${C.reset}`
-          : padVisible(rowContent, leftW);
-      } else {
-        leftContent = ' '.repeat(leftW);
-      }
-
-      // RIGHT PANE: Telemetry & Audio Spectrum
-      let rightContent = '';
-      if (r === 0) {
-        // Station Title & Broadcast Banner
-        const stName = state.active ? state.active.name.toUpperCase() : 'NO STATION SELECTED';
-        const stColor = state.active ? stationColor(state.active.id) : C.gray;
-        const onAirTag = isPlayingAudio ? `${C.brightRed}● ON AIR${C.reset}` : `${C.darkGray}○ STANDBY${C.reset}`;
-        rightContent = `  ${stColor}${C.bold}${stName}${C.reset}  ${C.darkGray}·${C.reset}  ${onAirTag}`;
-      } else if (r === 1) {
-        // Now Playing Track & Artist
-        const meta = state.metadata || (state.active ? 'Broadcasting live from Ankara Studios' : 'Select a station to listen');
-        rightContent = `  ${C.white}♪ ${truncateVisible(meta, rightW - 6)}${C.reset}`;
-      } else if (r >= 2 && r <= 7) {
-        // 6 Spectrum Rows with vertical dB marks
-        const specIdx = r - 2;
-        const dBMarkers = [
-          `${C.brightRed}+3dB ┼${C.reset} `,
-          `${C.yellow} 0dB ┼${C.reset} `,
-          `${C.spotifyGreen}-3dB ┼${C.reset} `,
-          `${C.spotifyGreen}-6dB ┼${C.reset} `,
-          `${C.cyan}-12dB ┼${C.reset} `,
-          `${C.cyan}-24dB ┼${C.reset} `,
-        ];
-        const dbMark = dBMarkers[specIdx] || '     ┼ ';
-        const specRow = spectrumRows[specIdx] || '';
-        rightContent = `  ${dbMark}${specRow}`;
-      } else if (r === 8) {
-        // Frequency Axis
-        const freqLine = `${C.darkGray}      ┴─┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬─${C.reset}`;
-        rightContent = `  ${truncateVisible(freqLine, rightW - 4)}`;
-      } else if (r === 9) {
-        // Frequency Labels
-        const fLabels = `${C.darkGray}       32  64  125 250 500  1k  2k  4k  8k 12k 16k Hz${C.reset}`;
-        rightContent = `  ${truncateVisible(fLabels, rightW - 4)}`;
-      } else {
-        // Diagnostics & Heartbeat
-        const bufGauge = isPlayingAudio ? `${C.spotifyGreen}[██████████]${C.reset}` : `${C.darkGray}[░░░░░░░░░░]${C.reset}`;
-        const goldStatus = state.account?.gold !== null ? `${C.gold}+1 Gold/30s${C.reset}` : `${C.darkGray}Sign in for Gold${C.reset}`;
-        const soundText = state.playerName
-          ? `${C.spotifyGreen}Hazır${C.reset}`
-          : `${C.yellow}Kurulum gerekli ([Enter])${C.reset}`;
-        rightContent = `  ${C.gray}Buffer: ${bufGauge} · Heartbeat: ${goldStatus} · Ses: ${soundText}`;
-      }
-
-      lines.push(`${C.slateBorder}│${C.reset}${leftContent}${C.slateBorder}│${C.reset} ${C.slateBorder}│${C.reset}${padVisible(rightContent, rightW)}${C.slateBorder}│${C.reset}`);
-    }
-
-    const leftFooter = `╰${'─'.repeat(leftW)}╯`;
-    const rightFooter = `╰${'─'.repeat(rightW)}╯`;
-    lines.push(`${C.slateBorder}${leftFooter}${C.reset} ${C.slateBorder}${rightFooter}${C.reset}`);
-
-  } else if (activeTab === 2) {
-    // TAB 2: FULL-WIDTH STUDIO EQUALIZER & STEREO MONITORS
-    lines.push(`${C.slateBorder}╭─ FULL-WIDTH STUDIO EQUALIZER & STEREO MONITORS ${'─'.repeat(Math.max(0, totalCols - 50))}╮${C.reset}`);
-    const isPlayingAudio = state.active && !state.paused;
-
-    const fullBands = Math.floor((totalCols - 14) / 2);
-    const fullRows = generateStudioSpectrum(vizTick, fullBands, 8, isPlayingAudio);
-
-    // Stereo Channel Peak Gauges
-    const chL = isPlayingAudio ? `${C.spotifyGreen}[██████████████░░░░] -2.4 dB${C.reset}` : `${C.darkGray}[░░░░░░░░░░░░░░░░░░] --.- dB${C.reset}`;
-    const chR = isPlayingAudio ? `${C.spotifyGreen}[█████████████░░░░░] -3.1 dB${C.reset}` : `${C.darkGray}[░░░░░░░░░░░░░░░░░░] --.- dB${C.reset}`;
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${C.bold}STEREO MONITORS:${C.reset}  CH-L: ${chL}   CH-R: ${chR}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible('', totalCols)}${C.slateBorder}│${C.reset}`);
-
-    const dBMarkers = [
-      `${C.brightRed}+3dB ┼${C.reset} `,
-      `${C.yellow} 0dB ┼${C.reset} `,
-      `${C.spotifyGreen}-3dB ┼${C.reset} `,
-      `${C.spotifyGreen}-6dB ┼${C.reset} `,
-      `${C.spotifyGreen}-9dB ┼${C.reset} `,
-      `${C.cyan}-12dB ┼${C.reset} `,
-      `${C.cyan}-18dB ┼${C.reset} `,
-      `${C.cyan}-24dB ┼${C.reset} `,
-    ];
-
-    for (let i = 0; i < 8; i++) {
-      const dbLabel = dBMarkers[i] || '     ┼ ';
-      lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${dbLabel}${fullRows[i]}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    }
-
-    const freqLabels = '       20  40  80  160  320  640   1k   2k   4k   8k  12k  16k  20k Hz';
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${C.darkGray}      ┴───┴───┴────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴──────${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`${C.darkGray}${freqLabels}${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}╰${'─'.repeat(totalCols)}╯${C.reset}`);
-
-  } else if (activeTab === 3) {
-    // TAB 3: FOCUS // POMODORO (radiotedu.com/focus)
-    lines.push(`${C.slateBorder}╭─ FOCUS // POMODORO TIMER (radiotedu.com/focus) ${'─'.repeat(Math.max(0, totalCols - 49))}╮${C.reset}`);
-    
-    const pomo = state.pomodoro || {
-      preset: '25/5',
-      phase: 'focus',
-      focusMinutes: 25,
-      breakMinutes: 5,
-      secondsLeft: 25 * 60,
-      running: false,
-      completedFocus: 0,
-      completedBreak: 0,
-    };
-
-    const isFocusPhase = pomo.phase === 'focus';
-    const totalPhaseSecs = (isFocusPhase ? pomo.focusMinutes : pomo.breakMinutes) * 60;
-    const progress = Math.max(0, Math.min(1, 1 - (pomo.secondsLeft / Math.max(1, totalPhaseSecs))));
-    const percent = Math.round(progress * 100);
-
-    const mins = Math.floor(pomo.secondsLeft / 60);
-    const secs = pomo.secondsLeft % 60;
-    const timeStr = `${String(mins).padStart(2, '0')} : ${String(secs).padStart(2, '0')}`;
-
-    // Presets Row
-    const p25 = pomo.preset === '25/5'
-      ? `${C.bgTabActive} ● 25/5 Classic ${C.reset}`
-      : `${C.bgTabInactive} ○ 25/5 Classic ${C.reset}`;
-    const p50 = pomo.preset === '50/10'
-      ? `${C.bgTabActive} ● 50/10 Deep Work ${C.reset}`
-      : `${C.bgTabInactive} ○ 50/10 Deep Work ${C.reset}`;
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${C.bold}PRESET:${C.reset}  ${p25}  ${p50}    ${C.darkGray}(Press 'P' or click to switch)${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-
-    // Phase & Status
-    const phaseLabel = isFocusPhase
-      ? `${C.brightRed}${C.bold}🎯 FOCUS PHASE (${pomo.focusMinutes}m)${C.reset}`
-      : `${C.cyan}${C.bold}☕ BREAK PHASE (${pomo.breakMinutes}m)${C.reset}`;
-    const statusLabel = pomo.running
-      ? `${C.spotifyGreen}${C.bold}● RUNNING${C.reset}`
-      : `${C.yellow}${C.bold}⏸ PAUSED${C.reset}`;
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${C.bold}PHASE :${C.reset}  ${phaseLabel}        ${C.bold}STATUS:${C.reset}  ${statusLabel}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible('', totalCols)}${C.slateBorder}│${C.reset}`);
-
-    // Big Digital Clock Frame
-    const clockInner = `⏱️   ${C.bold}${C.white}${timeStr}${C.reset}   (${percent}%)`;
-    const clockBoxW = 40;
-    const clockPad = Math.max(0, Math.floor((totalCols - clockBoxW) / 2));
-    const clockIndent = ' '.repeat(clockPad);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`${clockIndent}${C.slateBorder}┌${'─'.repeat(clockBoxW - 2)}┐${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`${clockIndent}${C.slateBorder}│${C.reset} ${padVisible(`      ${clockInner}`, clockBoxW - 4)} ${C.slateBorder}│${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`${clockIndent}${C.slateBorder}└${'─'.repeat(clockBoxW - 2)}┘${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible('', totalCols)}${C.slateBorder}│${C.reset}`);
-
-    // Progress Bar
-    const barWidth = 30;
-    const filled = Math.round(progress * barWidth);
-    const pBar = `${C.spotifyGreen}${'█'.repeat(filled)}${C.darkGray}${'░'.repeat(barWidth - filled)}${C.reset}`;
-    const remMins = Math.floor(pomo.secondsLeft / 60);
-    const remSecs = pomo.secondsLeft % 60;
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  Progress : [${pBar}] ${percent}%  (${remMins}m ${remSecs}s remaining)`, totalCols)}${C.slateBorder}│${C.reset}`);
-
-    // Completed Sessions
-    const goldEarned = (pomo.completedFocus * (pomo.focusMinutes === 50 ? 20 : 10));
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  Sessions : 🎯 ${pomo.completedFocus} focus completed  ·  ☕ ${pomo.completedBreak} breaks  ·  ${C.gold}◆ +${goldEarned} Gold earned${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible('', totalCols)}${C.slateBorder}│${C.reset}`);
-
-    // Controls
-    const btnS = `${C.white}${C.bold}[S]${C.reset} ${pomo.running ? 'Pause' : 'Start'}`;
-    const btnP = `${C.white}${C.bold}[P]${C.reset} Preset (25/5 ⇄ 50/10)`;
-    const btnB = `${C.white}${C.bold}[B]${C.reset} Focus ⇄ Break`;
-    const btnR = `${C.white}${C.bold}[R]${C.reset} Reset`;
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  Controls : ${btnS}   ${btnP}   ${btnB}   ${btnR}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible('', totalCols)}${C.slateBorder}│${C.reset}`);
-
-    // Focus Audio Channels
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${C.bold}Focus Audio Recommendations:${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  • ${C.cyan}Lo-Fi Beats${C.reset} (Chillhop)   • ${C.gold}Classical${C.reset} (Symphonic)   • ${C.purple}Jazz${C.reset} (Bebop)`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`    ${C.darkGray}Instrumental streams crafted for deep concentration. Zero vocal distractions.${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    
-    lines.push(`${C.slateBorder}╰${'─'.repeat(totalCols)}╯${C.reset}`);
-
-  } else if (activeTab === 4) {
-    // TAB 4: RADIOTEDU ACCOUNT & GOLD WALLET
-    lines.push(`${C.slateBorder}╭─ RADIOTEDU ACCOUNT & GOLD WALLET ${'─'.repeat(Math.max(0, totalCols - 36))}╮${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${C.bold}Identity Status :${C.reset} ${isGuest ? `${C.yellow}Guest Profile (Unauthenticated)${C.reset}` : `${C.spotifyGreen}● Verified RadioTEDU Account${C.reset}`}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  User Account    : ${C.white}${accountLabel}${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  Gold Balance    : ${C.gold}${C.bold}◆ ${state.account?.gold ?? 0} Gold${C.reset} (Server Verified)`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  Listening Proof : Rotating nonces active · ${C.spotifyGreen}+1 Gold per 30s playback${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  Campus Perks    : Jukebox priority access · TEDÜ event tickets · Merch store`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible('', totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  ${C.bold}Actions:${C.reset}`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  • Press ${C.white}[L]${C.reset} to Login via RadioTEDU Email/Password or TEDÜ ERP SSO.`, totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}│${C.reset}${padVisible(`  • Press ${C.white}[X]${C.reset} to Sign Out cleanly.`, totalCols)}${C.slateBorder}│${C.reset}`);
-    for (let k = 0; k < 2; k++) lines.push(`${C.slateBorder}│${C.reset}${padVisible('', totalCols)}${C.slateBorder}│${C.reset}`);
-    lines.push(`${C.slateBorder}╰${'─'.repeat(totalCols)}╯${C.reset}`);
-  }
-
-  // ---------------------------------------------------------
-  // 3. BOTTOM SPOTIFY PLAYBAR DOCK
-  // ---------------------------------------------------------
-  const isPlaying = state.active && !state.paused;
-  const playIcon = isPlaying ? `${C.spotifyGreen}▶${C.reset}` : `${C.yellow}⏸${C.reset}`;
-  const trackName = state.active
-    ? `${state.active.name} — ${state.metadata || 'Live Stream'}`
-    : 'Select a station to start listening';
-
-  const formatPill = state.active ? `[${stationFormat(state.active)}]` : '[AUDIO IDLE]';
-
-  // Volume Bar: [████████░░]
-  const volBarsCount = 10;
-  const filledBars = Math.round((volume / 100) * volBarsCount);
-  const volBarStr = `${C.spotifyGreen}${'█'.repeat(filledBars)}${C.darkGray}${'░'.repeat(volBarsCount - filledBars)}${C.reset}`;
-  const volumeDisplay = `🔉 [${volBarStr}] ${volume}%`;
-
-  // Authentic Live Broadcast Telemetry (Calculated from real wall-clock time)
-  const totalElapsedMs = (state.active && !state.paused && state.streamStartedAt)
-    ? (state.streamElapsedBeforePause || 0) + (Date.now() - state.streamStartedAt)
-    : (state.streamElapsedBeforePause || 0);
-  const streamSeconds = Math.floor(totalElapsedMs / 1000);
-  const elapsedMins = Math.floor(streamSeconds / 60);
-  const elapsedSecs = streamSeconds % 60;
-  const sessionTime = `${String(elapsedMins).padStart(2, '0')}m ${String(elapsedSecs).padStart(2, '0')}s`;
-
-  const onAirPill = isPlaying
-    ? `${C.brightRed}${C.bold}● LIVE ON AIR${C.reset}`
-    : `${C.darkGray}○ STANDBY (IDLE)${C.reset}`;
-
-  const signalBars = isPlaying
-    ? `${C.spotifyGreen}▂▃▅▆▇ (99% Signal)${C.reset}`
-    : `${C.darkGray}───── (No Signal)${C.reset}`;
-
-  const telemetryInfo = isPlaying
-    ? `${onAirPill}   ${C.darkGray}·${C.reset}   ${C.gray}Continuous Stream: ${C.white}${sessionTime}${C.reset}   ${C.darkGray}·${C.reset}   ${C.gray}Health: ${signalBars}`
-    : (!state.playerName
-      ? `${C.yellow}⚠️ Ses kurulumu gerekli${C.reset}   ${C.darkGray}·${C.reset}   ${C.white}[Enter]${C.gray} ile tek dokunuşla kur${C.reset}`
-      : `${onAirPill}   ${C.darkGray}·${C.reset}   ${C.gray}Broadcasting 24/7 from RadioTEDU Ankara Studios · Press [Space] to play${C.reset}`);
-
-  lines.push(`${C.slateBorder}╭─ NOW PLAYING // LIVE BROADCAST ${'─'.repeat(Math.max(0, totalCols - 34))}╮${C.reset}`);
-  
-  const statusNote = state.status && !isPlaying ? ` ${C.yellow}(${state.status})${C.reset}` : '';
-  const playRow1 = `  ${playIcon}  ${C.bold}${C.white}${truncateVisible(trackName, Math.max(10, totalCols - 24 - stripAnsi(statusNote).length))}${C.reset}${statusNote}  ${C.gold}${formatPill}${C.reset}`;
-  lines.push(`${C.slateBorder}│${C.reset}${padVisible(playRow1, totalCols)}${C.slateBorder}│${C.reset}`);
-
-  const playRow2Spacing = Math.max(2, totalCols - stripAnsi(telemetryInfo).length - stripAnsi(volumeDisplay).length - 4);
-  const playRow2 = `  ${telemetryInfo}${' '.repeat(playRow2Spacing)}${volumeDisplay}`;
-  lines.push(`${C.slateBorder}│${C.reset}${padVisible(playRow2, totalCols)}${C.slateBorder}│${C.reset}`);
-
-  // Action Buttons Dock
-  const btnSpace = `${C.white}[Space]${C.reset} ${isPlaying ? 'Pause' : 'Play'}`;
-  const btnQual = `${C.white}[F]${C.reset} ${state.quality.toUpperCase()}`;
-  const btnVolUp = `${C.white}[+]${C.reset} Vol+`;
-  const btnVolDown = `${C.white}[-]${C.reset} Vol-`;
-  const btnLogin = isGuest ? `${C.white}[L]${C.reset} Login` : `${C.white}[X]${C.reset} Logout`;
-  const btnStudy = `${C.white}[S]${C.reset} Focus`;
-  const btnQuit = `${C.white}[Q]${C.reset} Quit`;
-
-
-  const playRow3 = `  ${btnSpace}   ${btnQual}   ${btnVolUp} ${btnVolDown}   ${btnLogin}   ${btnStudy}   ${btnQuit}   ${C.darkGray}· Click anywhere to control ·${C.reset}`;
-  lines.push(`${C.slateBorder}│${C.reset}${padVisible(playRow3, totalCols)}${C.slateBorder}│${C.reset}`);
-  lines.push(`${C.slateBorder}╰${'─'.repeat(totalCols)}╯${C.reset}`);
-
-  process.stdout.write(`${ESC}2J${ESC}H${lines.join('\n')}\n`);
+  const columns = process.stdout.columns || 100;
+  const rows = process.stdout.rows || 30;
+  const frame = buildFrame(state, {columns, rows});
+  state.lastFrame = frame;
+  process.stdout.write(`${ESC}H${frame.lines.join('\n')}${ESC}J${ESC}0m`);
 }
 
 function parseInput(buffer) {
@@ -670,6 +328,14 @@ async function runTui({
       activeTab: 1,
       volume: 80,
       focusedPanel: 'stations',
+      favorites: initialFavorites(stations),
+      search: '',
+      searching: false,
+      favoritesOnly: false,
+      sleepMinutes: 0,
+      sleepDeadline: null,
+      tick: 0,
+      lastFrame: null,
       modal: null,
     };
 
@@ -685,8 +351,12 @@ async function runTui({
     };
     state.requestRender = render;
 
+    const onResize = () => render();
+    process.stdout.on('resize', onResize);
+
     const cleanup = () => {
       clearInterval(timer);
+      process.stdout.removeListener('resize', onResize);
       if (state.modal?.pollTimer) {
         clearInterval(state.modal.pollTimer);
         state.modal.pollTimer = null;
@@ -747,6 +417,15 @@ async function runTui({
         changed = true;
       }
       if (state.active && !state.paused) {
+        state.tick = (state.tick || 0) + 1;
+        changed = true;
+      }
+      if (consumeSleep(state)) {
+        Promise.resolve(onPause(state)).then((paused) => {
+          state.paused = paused;
+          state.status = 'Sleep timer finished.';
+          render();
+        }).catch(() => {});
         changed = true;
       }
       if (onTick?.(state)) changed = true;
@@ -827,7 +506,7 @@ async function runTui({
             return;
           }
 
-          if (event.key === 'escape' || (state.modal.type === 'choice' && event.key === 'q')) {
+          if (event.key === 'escape' || ((state.modal.type === 'choice' || state.modal.type === 'help' || state.modal.type === 'wrapped' || state.modal.type === 'diagnostics') && (event.key === 'q' || event.key === '?'))) {
             if (state.modal.pollTimer) {
               clearInterval(state.modal.pollTimer);
               state.modal.pollTimer = null;
@@ -1000,46 +679,10 @@ async function runTui({
         }
 
         // Mouse clicks on modal
-        if (event.type === 'mouse' && event.button === 0 && event.release) {
-          if (state.modal.type === 'audio_engine_missing') {
-            state.modal = null;
-            render();
-            return;
-          }
-          if (state.modal.type === 'choice') {
-            if (event.y === 7) {
-              startDeviceFlow();
-              return;
-            }
-            if (event.y === 8) {
-              state.modal = {type: 'creds', field: 'email', email: '', password: '', status: ''};
-              render();
-              return;
-            }
-            if (event.y >= 11) {
-              if (state.modal.pollTimer) {
-                clearInterval(state.modal.pollTimer);
-                state.modal.pollTimer = null;
-              }
-              state.modal = null;
-              render();
-              return;
-            }
-          }
-          if (state.modal.type === 'device_poll') {
-            if (event.y >= 11) {
-              if (state.modal.pollTimer) {
-                clearInterval(state.modal.pollTimer);
-                state.modal.pollTimer = null;
-              }
-              state.modal = null;
-              render();
-              return;
-            }
-          }
-          if (state.modal.type === 'creds') {
-            if (event.y === 7) { state.modal.field = 'email'; render(); return; }
-            if (event.y === 8) { state.modal.field = 'password'; render(); return; }
+        if (event.type === 'mouse') {
+          const hit = state.lastFrame ? mouseAction(state.lastFrame, event) : null;
+          if (hit?.key) {
+            await handle({type: 'key', key: hit.key});
           }
         }
         return;
@@ -1047,194 +690,51 @@ async function runTui({
 
       // MOUSE SUPPORT
       if (event.type === 'mouse') {
-        const {button, x, y, release} = event;
-
-        // Wheel Scroll
+        const {button} = event;
         if (button === 64) {
-          state.selected = Math.max(0, state.selected - 1);
+          moveSelection(state, -1);
           render();
           return;
         }
         if (button === 65) {
-          state.selected = Math.min(stations.length - 1, state.selected + 1);
+          moveSelection(state, 1);
           render();
           return;
         }
+        const hit = state.lastFrame ? mouseAction(state.lastFrame, event) : null;
+        if (!hit) return;
+        if (hit.station !== undefined) {
+          state.selected = hit.station;
+          await triggerPlay(stations[state.selected]);
+          render();
+          return;
+        }
+        if (hit.key) {
+          await handle({type: 'key', key: hit.key});
+        }
+        return;
+      }
 
-        // Left Click
-        if (button === 0 && release) {
-          // Tab bar click (Line Y=2)
-          if (y === 2) {
-            if (x >= 2 && x <= 18) state.activeTab = 1;
-            else if (x >= 19 && x <= 35) state.activeTab = 2;
-            else if (x >= 36 && x <= 54) state.activeTab = 3;
-            else if (x >= 55 && x <= 72) state.activeTab = 4;
-            render();
-            return;
-          }
-
-          // Station Row click in Tab 1 (Y=6 to 5 + stations.length, X <= 52)
-          if (state.activeTab === 1 && y >= 6 && y < 6 + stations.length && x <= 52) {
-            state.selected = y - 6;
-            await triggerPlay(stations[state.selected]);
-            render();
-            return;
-          }
-
-          // Mouse clicks on Tab 3: FOCUS
-          if (state.activeTab === 3) {
-            // Preset row (y === 5)
-            if (y === 5) {
-              if (x >= 11 && x <= 27) {
-                state.pomodoro.preset = '25/5';
-                state.pomodoro.focusMinutes = 25;
-                state.pomodoro.breakMinutes = 5;
-                state.pomodoro.phase = 'focus';
-                state.pomodoro.secondsLeft = 25 * 60;
-                state.pomodoro.running = false;
-                state.status = 'Switched to 25/5 Classic';
-                render();
-                return;
-              }
-              if (x >= 29 && x <= 49) {
-                state.pomodoro.preset = '50/10';
-                state.pomodoro.focusMinutes = 50;
-                state.pomodoro.breakMinutes = 10;
-                state.pomodoro.phase = 'focus';
-                state.pomodoro.secondsLeft = 50 * 60;
-                state.pomodoro.running = false;
-                state.status = 'Switched to 50/10 Deep Work';
-                render();
-                return;
-              }
-            }
-
-            // Big Clock Box (y >= 8 && y <= 10)
-            if (y >= 8 && y <= 10) {
-              state.pomodoro.running = !state.pomodoro.running;
-              state.status = state.pomodoro.running ? 'Focus session running' : 'Focus session paused';
-              render();
-              return;
-            }
-
-            // Controls row (y === 15)
-            if (y === 15) {
-              if (x >= 12 && x <= 28) {
-                state.pomodoro.running = !state.pomodoro.running;
-                state.status = state.pomodoro.running ? 'Focus session running' : 'Focus session paused';
-              } else if (x >= 29 && x <= 55) {
-                if (state.pomodoro.preset === '25/5') {
-                  state.pomodoro.preset = '50/10';
-                  state.pomodoro.focusMinutes = 50;
-                  state.pomodoro.breakMinutes = 10;
-                } else {
-                  state.pomodoro.preset = '25/5';
-                  state.pomodoro.focusMinutes = 25;
-                  state.pomodoro.breakMinutes = 5;
-                }
-                state.pomodoro.phase = 'focus';
-                state.pomodoro.secondsLeft = state.pomodoro.focusMinutes * 60;
-                state.pomodoro.running = false;
-                state.status = `Switched preset to ${state.pomodoro.preset}`;
-              } else if (x >= 56 && x <= 72) {
-                if (state.pomodoro.phase === 'focus') {
-                  state.pomodoro.phase = 'break';
-                  state.pomodoro.secondsLeft = state.pomodoro.breakMinutes * 60;
-                } else {
-                  state.pomodoro.phase = 'focus';
-                  state.pomodoro.secondsLeft = state.pomodoro.focusMinutes * 60;
-                }
-                state.pomodoro.running = false;
-                state.status = `Switched to ${state.pomodoro.phase === 'focus' ? 'Focus' : 'Break'} phase`;
-              } else if (x >= 73 && x <= 85) {
-                const total = (state.pomodoro.phase === 'focus' ? state.pomodoro.focusMinutes : state.pomodoro.breakMinutes) * 60;
-                state.pomodoro.secondsLeft = total;
-                state.pomodoro.running = false;
-                state.status = 'Focus timer reset';
-              }
-              render();
-              return;
-            }
-
-            // Focus Channels row (y === 18)
-            if (y === 18) {
-              if (x >= 4 && x <= 22) {
-                const lofi = stations.find(s => s.id === 'lofi');
-                if (lofi) { await triggerPlay(lofi); render(); return; }
-              }
-              if (x >= 24 && x <= 45) {
-                const classic = stations.find(s => s.id === 'classic');
-                if (classic) { await triggerPlay(classic); render(); return; }
-              }
-              if (x >= 47 && x <= 65) {
-                const jazz = stations.find(s => s.id === 'cazz');
-                if (jazz) { await triggerPlay(jazz); render(); return; }
-              }
-            }
-          }
-
-          // Bottom Playbar click
-          const playbarStart = state.activeTab === 1 ? 6 + Math.max(stations.length, 10) + 1 : (state.activeTab === 3 ? 21 : 16);
-
-          // Track row (play/pause toggle)
-          if (y === playbarStart + 1) {
-            await togglePlayPause();
-            render();
-            return;
-          }
-
-          // Progress / Volume row
-          if (y === playbarStart + 2) {
-            if (x >= 50) {
-              const rel = Math.max(0, Math.min(100, Math.round((x - 52) / 10 * 100)));
-              state.volume = onSetVolume ? onSetVolume(rel, state) : rel;
-              render();
-              return;
-            }
-          }
-
-          // Action buttons row
-          if (y === playbarStart + 3) {
-            if (x >= 2 && x <= 18) {
-              // Space: Play / Pause
-              await togglePlayPause();
-            } else if (x >= 19 && x <= 32) {
-              // F: Quality
-              state.quality = onQuality(state);
-            } else if (x >= 33 && x <= 42) {
-              // Vol+
-              state.volume = onVolume ? onVolume(5, state) : Math.min(100, state.volume + 5);
-            } else if (x >= 43 && x <= 52) {
-              // Vol-
-              state.volume = onVolume ? onVolume(-5, state) : Math.max(0, state.volume - 5);
-            } else if (x >= 53 && x <= 65) {
-              // Login / Logout
-              if (state.account?.label && state.account.label !== 'Guest') {
-                state.account = await onLogout();
-              } else {
-                state.modal = { type: 'choice' };
-              }
-            } else if (x >= 66 && x <= 78) {
-              // Focus
-              if (state.activeTab !== 3) {
-                state.activeTab = 3;
-                state.pomodoro.running = true;
-                state.status = 'Focus session active (25/5)';
-              } else {
-                state.pomodoro.running = !state.pomodoro.running;
-                state.status = state.pomodoro.running ? 'Focus session running' : 'Focus session paused';
-              }
-            } else if (x >= 79 && x <= 90) {
-              // Quit
-              cleanup();
-              onQuit();
-              resolve();
-              return;
-            }
-            render();
-            return;
+      // SEARCH INPUT MODE
+      if (state.searching && event.type === 'key') {
+        if (event.key === 'escape') {
+          state.search = '';
+          state.searching = false;
+          moveSelection(state, 0);
+        } else if (event.key === 'enter') {
+          state.searching = false;
+          moveSelection(state, 0);
+        } else if (event.key === 'backspace') {
+          state.search = Array.from(state.search || '').slice(0, -1).join('');
+          moveSelection(state, 0);
+        } else {
+          const char = event.raw || (event.key === 'space' ? ' ' : '');
+          if (char && Array.from(char).length === 1 && char >= ' ') {
+            state.search = (state.search || '') + char;
+            moveSelection(state, 0);
           }
         }
+        render();
         return;
       }
 
@@ -1250,12 +750,48 @@ async function runTui({
             render();
             break;
           case 'up':
-            state.selected = (state.selected - 1 + stations.length) % stations.length;
+            moveSelection(state, -1);
             render();
             break;
           case 'down':
-            state.selected = (state.selected + 1) % stations.length;
+            moveSelection(state, 1);
             render();
+            break;
+          case '/':
+            state.activeTab = 1;
+            state.searching = true;
+            render();
+            break;
+          case '*':
+            try {
+              toggleFavorite(state);
+              state.status = 'Favorite updated.';
+            } catch (err) {
+              state.status = friendlyError(err);
+            }
+            render();
+            break;
+          case 'g':
+            state.activeTab = 1;
+            state.favoritesOnly = !state.favoritesOnly;
+            moveSelection(state, 0);
+            render();
+            break;
+          case 'z':
+            cycleSleep(state);
+            state.status = state.sleepMinutes ? `Sleep timer: ${state.sleepMinutes} min` : 'Sleep timer off.';
+            render();
+            break;
+          case '?':
+            state.modal = {type: 'help'};
+            render();
+            break;
+          case 'escape':
+            if (state.search) {
+              state.search = '';
+              moveSelection(state, 0);
+              render();
+            }
             break;
           case 'enter':
             await triggerPlay(stations[state.selected]);
@@ -1341,6 +877,7 @@ async function runTui({
             state.account = await onLogout();
             render();
             break;
+          case 't':
           case 's':
             if (state.activeTab === 3) {
               state.pomodoro.running = !state.pomodoro.running;
